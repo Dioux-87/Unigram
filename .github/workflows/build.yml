@@ -1,0 +1,174 @@
+# Build Unigram (fork AyuGram-style) su GitHub Actions
+# ---------------------------------------------------------------
+# Perche' funziona solo su GitHub Actions e non in Codespaces:
+# Unigram e' un'app Windows (UWP / WinUI / WinAppSDK + nativi C++/Rust/TDLib).
+# Serve un runner Windows con Visual Studio + Windows SDK.
+# GitHub fornisce runner "windows-latest" con VS preinstallato.
+#
+# Cosa ottieni:
+#  - build Debug x64 (veloce, per testare le modifiche C#)
+#  - build Release SideloadOnly -> .msixbundle firmato con il
+#    certificato di TEST gia' presente nel repo (Telegram_TemporaryKey.pfx)
+#    -> installabile in Developer Mode, NON pubblicabile su Microsoft Store.
+#
+# Prerequisiti nel TUO fork (una sola volta):
+#  1. Settings > Secrets and variables > Actions > New repository secret
+#     - TELEGRAM_API_ID   (da https://my.telegram.org/apps)
+#     - TELEGRAM_API_HASH
+#  2. Actions > "I understand my workflows, go ahead and enable them"
+#  3. Actions > Build Unigram > Run workflow
+
+name: Build Unigram
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: "Configurazione"
+        required: true
+        default: "Debug"
+        type: choice
+        options:
+          - Debug
+          - Release
+      platform:
+        description: "Architettura"
+        required: true
+        default: "x64"
+        type: choice
+        options:
+          - x64
+          - ARM64
+      package_msix:
+        description: "Crea anche il pacchetto .msixbundle Sideload (solo Release, piu' lento)"
+        required: true
+        default: false
+        type: boolean
+  push:
+    branches: [develop, main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # Baseline vcpkg pinnata in vcpkg.json (develop, nov 2026)
+  VCPKG_BASELINE: "c3867e714dd3a51c272826eea77267876517ed99"
+  DOTNET_VERSION: "10.0.x"
+
+jobs:
+  build:
+    name: Build ${{ inputs.configuration || 'Debug' }} ${{ inputs.platform || 'x64' }}
+    runs-on: windows-latest
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout Unigram (ricorsivo, con submodule TDLib)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Setup MSBuild (Visual Studio sul runner)
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Setup Rust (serve per i widget con engine JS)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verifica tool nativi (CMake, PHP, vcpkg di VS)
+        run: |
+          Write-Host "=== msbuild ==="; msbuild -version
+          Write-Host "=== dotnet ==="; dotnet --list-sdks
+          Write-Host "=== rustc ==="; rustc --version; cargo --version
+          Write-Host "=== cmake ==="; cmake --version
+          Write-Host "=== php ==="; php --version
+          Write-Host "=== vswhere ==="; & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools -property installationPath
+
+      - name: Checkout vcpkg COMPLETO (non shallow!) accanto al repo
+        run: |
+          git clone https://github.com/Microsoft/vcpkg.git "$env:GITHUB_WORKSPACE\..\vcpkg"
+          cd "$env:GITHUB_WORKSPACE\..\vcpkg"
+          git checkout $env:VCPKG_BASELINE
+          .\bootstrap-vcpkg.bat
+          $env:VCPKG_ROOT = "$env:GITHUB_WORKSPACE\..\vcpkg"
+          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Cache vcpkg_installed + NuGet + Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            vcpkg_installed
+            ~/.nuget/packages
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-unigram-${{ hashFiles('vcpkg.json', 'Directory.Packages.props', '**/*.csproj', '**/*.vcxproj') }}
+          restore-keys: |
+            ${{ runner.os }}-unigram-
+
+      - name: Crea Telegram/Constants.Secret.cs dai Secrets
+        run: |
+          $apiId = $env:TELEGRAM_API_ID
+          $apiHash = $env:TELEGRAM_API_HASH
+          if ([string]::IsNullOrWhiteSpace($apiId) -or [string]::IsNullOrWhiteSpace($apiHash)) {
+            Write-Warning "Secrets TELEGRAM_API_ID / TELEGRAM_API_HASH mancanti: uso valori placeholder. La build compila, ma l'app NON potra' fare login finche' non li imposti."
+            $apiId = "12345"
+            $apiHash = "placeholder_placeholder_placeholder"
+          }
+          $content = @"
+          namespace Telegram
+          {
+              public static partial class Constants
+              {
+                  static Constants()
+                  {
+                      ApiId = $apiId;
+                      ApiHash = "$apiHash";
+                      AppChannel = "unigram";
+                  }
+              }
+          }
+          "@
+          Set-Content -Path "Telegram\Constants.Secret.cs" -Value $content -Encoding UTF8
+          Write-Host "Constants.Secret.cs creato."
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+
+      - name: Build TDLib (tdjson.dll) - puo' volerci molto la prima volta
+        run: |
+          cd Libraries\tdjson
+          powershell -ExecutionPolicy ByPass -File .\build.ps1 -arch ${{ inputs.platform || 'x64' }}
+
+      - name: Restore + Build (${{ inputs.configuration || 'Debug' }} ${{ inputs.platform || 'x64' }})
+        run: |
+          $config = "${{ inputs.configuration || 'Debug' }}"
+          $platform = "${{ inputs.platform || 'x64' }}"
+          msbuild Telegram.slnx /t:Build /p:Configuration=$config /p:Platform=$platform /m /v:m /nologo
+
+      - name: Pacchetto MSIX Sideload (solo se richiesto, Release)
+        if: ${{ inputs.package_msix == true }}
+        run: |
+          $platform = "${{ inputs.platform || 'x64' }}"
+          .\Build.ps1 -arch $platform -mode SideloadOnly
+
+      - name: Upload artifact (output build)
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Unigram-${{ inputs.configuration || 'Debug' }}-${{ inputs.platform || 'x64' }}
+          path: |
+            Telegram/bin/**/${{ inputs.configuration || 'Debug' }}/**/*.exe
+            Telegram/bin/**/${{ inputs.configuration || 'Debug' }}/**/*.dll
+            Telegram/AppPackages/**/*.msixbundle
+            Telegram/AppPackages/**/*.msix
+            Telegram/AppPackages/**/*.appx
+          if-no-files-found: warn
+          retention-days: 30
