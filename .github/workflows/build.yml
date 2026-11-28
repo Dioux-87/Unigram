@@ -147,9 +147,18 @@ jobs:
           cd Libraries\tdjson
           powershell -ExecutionPolicy ByPass -File .\build.ps1 -arch ${{ inputs.platform || 'x64' }}
 
+      - name: Precompila il componente Rust
+        run: |
+          $target = if ("${{ inputs.platform || 'x64' }}" -eq "ARM64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
+          cd Libraries\nova-safe
+          rustup target add $target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo rustc --release --locked --package nova_embed_ffi --lib --crate-type staticlib --target $target --target-dir target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Restore + Build (${{ inputs.configuration || 'Debug' }} ${{ inputs.platform || 'x64' }})
         env:
-          CL: /FS /wd4146
+          _CL_: /FS /wd4146
         run: |
           $config = "${{ inputs.configuration || 'Debug' }}"
           $platform = "${{ inputs.platform || 'x64' }}"
