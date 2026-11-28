@@ -146,7 +146,29 @@ jobs:
         run: |
           cd Libraries\tdjson
           powershell -ExecutionPolicy ByPass -File .\build.ps1 -arch ${{ inputs.platform || 'x64' }}
+          
+      - name: Compila wallet-engine
+        run: |
+          $platform = "${{ inputs.platform || 'x64' }}"
+          $target = if ($platform -eq "ARM64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
+          $source = "$env:RUNNER_TEMP\wallet-engine"
 
+          git clone https://github.com/i582/wallet-engine.git $source
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cd $source
+          git checkout 88df18f89229e1dd6da624ada8fef66906211830
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          rustup target add $target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cargo build --release --locked -p wallet-engine --lib --target $target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $destination = "$env:GITHUB_WORKSPACE\Libraries\wallet-engine\$platform"
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          Copy-Item "target\$target\release\wallet_engine.dll" $destination -ErrorAction Stop
       - name: Precompila il componente Rust
         run: |
           $target = if ("${{ inputs.platform || 'x64' }}" -eq "ARM64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
