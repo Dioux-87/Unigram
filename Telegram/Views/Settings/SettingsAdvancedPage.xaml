@@ -22,6 +22,13 @@
 
                 <controls:StartupSwitch />
 
+                <controls:HeaderedControl Header="Ghost Mode (experimental)"
+                                          Footer="Best effort only: sending messages, other devices and Telegram may reveal activity. Story viewing is not guaranteed private.">
+                    <CheckBox IsChecked="{x:Bind ViewModel.GhostMode, Mode=TwoWay}"
+                              Content="Block read receipts, typing and story opens"
+                              Style="{StaticResource SettingsCheckBoxStyle}" />
+                </controls:HeaderedControl>
+
                 <controls:HeaderedControl Header="{CustomResource VersionAndUpdates}"
                                           Footer="{x:Bind ViewModel.UpdateFooter, Mode=OneWay}">
                     <controls:SettingsButton x:Name="Version"

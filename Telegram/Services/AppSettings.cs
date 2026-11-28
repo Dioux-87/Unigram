@@ -34,6 +34,14 @@ namespace Telegram.Services
     {
         private static readonly ISettingsStore _local = SettingsStore.Local;
 
+        // Experimental, global to all accounts in this installation. Disabled by default.
+        private static bool? _ghostMode;
+        public static bool GhostMode
+        {
+            get => _ghostMode ??= _local.GetValueOrDefault("GhostMode", false);
+            set => _local.AddOrUpdateValue(ref _ghostMode, "GhostMode", value);
+        }
+
         private static StickersSettings _stickers;
         public static StickersSettings Stickers => _stickers ??= new StickersSettings(_local);
 

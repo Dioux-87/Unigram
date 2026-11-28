@@ -52,6 +52,20 @@ namespace Telegram.ViewModels.Settings
 
         #region Updates
 
+        public bool GhostMode
+        {
+            get => AppSettings.GhostMode;
+            set
+            {
+                AppSettings.GhostMode = value;
+                if (value)
+                {
+                    ClientService.Options.Online = false;
+                }
+                RaisePropertyChanged();
+            }
+        }
+
         public bool InstallBetaUpdates
         {
             get => AppSettings.InstallBetaUpdates;

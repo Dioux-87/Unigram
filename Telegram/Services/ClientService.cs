@@ -504,6 +504,11 @@ namespace Telegram.Services
 
         public void ViewMessages(long chatId, MessageTopic topicId, Vector<long> messageIds, MessageSource source, bool forceRead)
         {
+            if (AppSettings.GhostMode)
+            {
+                return;
+            }
+
             Send(new ViewMessages(chatId, messageIds, source, forceRead));
 
             if (source is MessageSourceForumTopicHistory && topicId is MessageTopicForum forumTopic && _forums.TryGetValue(chatId, out ForumTopicService manager))
@@ -1130,13 +1135,30 @@ namespace Telegram.Services
             }
         }
 
+        // Best-effort filter for requests sent through this service, not a server-side guarantee.
+        private static bool SuppressForGhostMode(Function function)
+        {
+            return AppSettings.GhostMode && (function is ViewMessages || function is SendChatAction || function is OpenStory || function is OpenMessageContent);
+        }
+
         public void Send(Function function, Action<Object> handler = null)
         {
+            if (SuppressForGhostMode(function))
+            {
+                handler?.Invoke(new Ok());
+                return;
+            }
+
             _client.Send(function, handler);
         }
 
         public Task<Object> SendAsync(Function function)
         {
+            if (SuppressForGhostMode(function))
+            {
+                return Task.FromResult<Object>(new Ok());
+            }
+
             var tsc = new TaskCompletionSource<Object>(TaskCreationOptions.RunContinuationsAsynchronously);
             _client.Send(function, tsc.SetResult);
 
