@@ -200,8 +200,6 @@ jobs:
           path: |
             Telegram/bin/**/${{ inputs.configuration || 'Debug' }}/**/*.exe
             Telegram/bin/**/${{ inputs.configuration || 'Debug' }}/**/*.dll
-            Telegram/AppPackages/**/*.msixbundle
-            Telegram/AppPackages/**/*.msix
-            Telegram/AppPackages/**/*.appx
+            **/AppPackages/**
           if-no-files-found: warn
           retention-days: 30
