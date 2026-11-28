@@ -128,7 +128,7 @@ namespace Telegram.Views
             Logger.Info(WindowContent.DebugCounters());
 
 #if INSTRUMENTATION
-            Logger.Info(await DebugAnalyzeOrphans());
+            // Logger.Info(await DebugAnalyzeOrphans());
             Profiler.Report();
 #endif
 
