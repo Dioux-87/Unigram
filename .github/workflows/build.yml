@@ -151,7 +151,7 @@ jobs:
         run: |
           $config = "${{ inputs.configuration || 'Debug' }}"
           $platform = "${{ inputs.platform || 'x64' }}"
-          msbuild Telegram.slnx /t:Build /p:Configuration=$config /p:Platform=$platform /m /v:m /nologo
+          msbuild Telegram.slnx /restore /t:Build /p:RestorePackagesConfig=true /p:Configuration=$config /p:Platform=$platform /m /v:m /nologo
 
       - name: Pacchetto MSIX Sideload (solo se richiesto, Release)
         if: ${{ inputs.package_msix == true }}
