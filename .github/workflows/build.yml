@@ -148,6 +148,8 @@ jobs:
           powershell -ExecutionPolicy ByPass -File .\build.ps1 -arch ${{ inputs.platform || 'x64' }}
 
       - name: Restore + Build (${{ inputs.configuration || 'Debug' }} ${{ inputs.platform || 'x64' }})
+        env:
+          CL: /FS
         run: |
           $config = "${{ inputs.configuration || 'Debug' }}"
           $platform = "${{ inputs.platform || 'x64' }}"
