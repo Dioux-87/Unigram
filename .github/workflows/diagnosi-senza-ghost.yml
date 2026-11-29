@@ -172,6 +172,13 @@ jobs:
             Remove-Item $pfx -Force -ErrorAction SilentlyContinue
           }
 
+      - name: Applica patch TDLib richiesta da Unigram
+        run: |
+          git -C Libraries/tdlib apply --check ../tdjson/tdjson.patch
+          if ($LASTEXITCODE -ne 0) { throw "La patch TDLib non e' applicabile: compilazione interrotta." }
+          git -C Libraries/tdlib apply ../tdjson/tdjson.patch
+          if ($LASTEXITCODE -ne 0) { throw "Applicazione patch TDLib fallita." }
+
       - name: Build TDLib (tdjson.dll) - puo' volerci molto la prima volta
         run: |
           cd Libraries\tdjson
