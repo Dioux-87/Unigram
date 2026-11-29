@@ -504,7 +504,7 @@ namespace Telegram.Services
 
         public void ViewMessages(long chatId, MessageTopic topicId, Vector<long> messageIds, MessageSource source, bool forceRead)
         {
-            if (AppSettings.GhostMode)
+            if (AppSettings.GhostMode && AppSettings.GhostBlockRead)
             {
                 return;
             }
@@ -1138,7 +1138,14 @@ namespace Telegram.Services
         // Best-effort filter for requests sent through this service, not a server-side guarantee.
         private static bool SuppressForGhostMode(Function function)
         {
-            return AppSettings.GhostMode && (function is ViewMessages || function is SendChatAction || function is OpenStory || function is OpenMessageContent);
+            if (!AppSettings.GhostMode)
+            {
+                return false;
+            }
+
+            return (AppSettings.GhostBlockRead && (function is ViewMessages || function is OpenMessageContent))
+                || (AppSettings.GhostBlockTyping && function is SendChatAction)
+                || (AppSettings.GhostBlockStories && function is OpenStory);
         }
 
         public void Send(Function function, Action<Object> handler = null)

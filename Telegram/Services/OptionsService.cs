@@ -2392,7 +2392,7 @@ namespace Telegram.Services
             get => _online;
             set
             {
-                _online = value && !AppSettings.GhostMode;
+                _online = value && !(AppSettings.GhostMode && AppSettings.GhostBlockOnline);
                 _clientService.Send(new SetOption("online", new OptionValueBoolean(_online)));
             }
         }

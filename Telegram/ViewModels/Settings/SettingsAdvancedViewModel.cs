@@ -58,7 +58,51 @@ namespace Telegram.ViewModels.Settings
             set
             {
                 AppSettings.GhostMode = value;
-                if (value)
+                if (value && AppSettings.GhostBlockOnline)
+                {
+                    ClientService.Options.Online = false;
+                }
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool GhostBlockRead
+        {
+            get => AppSettings.GhostBlockRead;
+            set
+            {
+                AppSettings.GhostBlockRead = value;
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool GhostBlockTyping
+        {
+            get => AppSettings.GhostBlockTyping;
+            set
+            {
+                AppSettings.GhostBlockTyping = value;
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool GhostBlockStories
+        {
+            get => AppSettings.GhostBlockStories;
+            set
+            {
+                AppSettings.GhostBlockStories = value;
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool GhostBlockOnline
+        {
+            get => AppSettings.GhostBlockOnline;
+            set
+            {
+                AppSettings.GhostBlockOnline = value;
+                if (value && AppSettings.GhostMode)
                 {
                     ClientService.Options.Online = false;
                 }

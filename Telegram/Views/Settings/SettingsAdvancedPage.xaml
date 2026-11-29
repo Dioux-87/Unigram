@@ -22,10 +22,22 @@
 
                 <controls:StartupSwitch />
 
-                <controls:HeaderedControl Header="Ghost Mode (experimental)"
-                                          Footer="Best effort only: sending messages, other devices and Telegram may reveal activity. Story viewing is not guaranteed private.">
+                <controls:HeaderedControl Header="Ghost Mode (sperimentale)"
+                                          Footer="Sperimentale: attivare prima di leggere o aprire storie. Nessuna invisibilita garantita. Invii, interazioni o altre sessioni possono rivelare attivita.">
                     <CheckBox IsChecked="{x:Bind ViewModel.GhostMode, Mode=TwoWay}"
-                              Content="Block read receipts, typing and story opens"
+                              Content="Attiva Ghost Mode"
+                              Style="{StaticResource SettingsCheckBoxStyle}" />
+                    <CheckBox IsChecked="{x:Bind ViewModel.GhostBlockRead, Mode=TwoWay}"
+                              Content="Non inviare conferme di lettura"
+                              Style="{StaticResource SettingsCheckBoxStyle}" />
+                    <CheckBox IsChecked="{x:Bind ViewModel.GhostBlockTyping, Mode=TwoWay}"
+                              Content="Non mostrare che sto scrivendo"
+                              Style="{StaticResource SettingsCheckBoxStyle}" />
+                    <CheckBox IsChecked="{x:Bind ViewModel.GhostBlockStories, Mode=TwoWay}"
+                              Content="Non comunicare l'apertura delle storie"
+                              Style="{StaticResource SettingsCheckBoxStyle}" />
+                    <CheckBox IsChecked="{x:Bind ViewModel.GhostBlockOnline, Mode=TwoWay}"
+                              Content="Non inviare stato online"
                               Style="{StaticResource SettingsCheckBoxStyle}" />
                 </controls:HeaderedControl>
 

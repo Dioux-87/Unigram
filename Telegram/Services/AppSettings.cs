@@ -42,6 +42,34 @@ namespace Telegram.Services
             set => _local.AddOrUpdateValue(ref _ghostMode, "GhostMode", value);
         }
 
+        private static bool? _ghostBlockRead;
+        public static bool GhostBlockRead
+        {
+            get => _ghostBlockRead ??= _local.GetValueOrDefault("GhostBlockRead", true);
+            set => _local.AddOrUpdateValue(ref _ghostBlockRead, "GhostBlockRead", value);
+        }
+
+        private static bool? _ghostBlockTyping;
+        public static bool GhostBlockTyping
+        {
+            get => _ghostBlockTyping ??= _local.GetValueOrDefault("GhostBlockTyping", true);
+            set => _local.AddOrUpdateValue(ref _ghostBlockTyping, "GhostBlockTyping", value);
+        }
+
+        private static bool? _ghostBlockStories;
+        public static bool GhostBlockStories
+        {
+            get => _ghostBlockStories ??= _local.GetValueOrDefault("GhostBlockStories", true);
+            set => _local.AddOrUpdateValue(ref _ghostBlockStories, "GhostBlockStories", value);
+        }
+
+        private static bool? _ghostBlockOnline;
+        public static bool GhostBlockOnline
+        {
+            get => _ghostBlockOnline ??= _local.GetValueOrDefault("GhostBlockOnline", true);
+            set => _local.AddOrUpdateValue(ref _ghostBlockOnline, "GhostBlockOnline", value);
+        }
+
         private static StickersSettings _stickers;
         public static StickersSettings Stickers => _stickers ??= new StickersSettings(_local);
 
