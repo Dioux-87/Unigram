@@ -14,6 +14,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Telegram.Collections;
 using Telegram.Common;
+using Telegram.Services.Settings;
 using Telegram.Td;
 using Telegram.Td.Api;
 using Telegram.ViewModels;
@@ -21,6 +22,13 @@ using Windows.Storage;
 
 namespace Telegram.Services
 {
+    // UI-only notification; never sent to TDLib or the Telegram server.
+    public sealed class GhostLocalUnreadChanged
+    {
+        public long ChatId { get; }
+        public GhostLocalUnreadChanged(long chatId) { ChatId = chatId; }
+    }
+
     public partial interface IClientService : ICacheService
     {
         bool TryInitialize();
@@ -35,6 +43,7 @@ namespace Telegram.Services
         //void Send(Function function);
         //void Send(Function function, ClientResultHandler handler);
         void Send(Function function, Action<Object> handler = null);
+        void RefreshGhostOffline();
         Task<Object> SendAsync(Function function);
         Task<Object> SendPaymentAsync(long starCount, Function function);
 
@@ -75,6 +84,9 @@ namespace Telegram.Services
         void LoadFullInfo(Chat chat);
 
         void ViewMessages(long chatId, MessageTopic topicId, Vector<long> messageIds, MessageSource source, bool forceRead);
+        bool GhostLocallyViewedLastMessage(Chat chat);
+        int GetGhostUnreadCount(Chat chat);
+        void RefreshGhostUnreadBadges();
 
         Task<Object> GetStarTransactionsAsync(MessageSender ownerId, string subscriptionId, TransactionDirection direction, string offset, int limit);
 
@@ -502,10 +514,80 @@ namespace Telegram.Services
             Initialize(online);
         }
 
+        // Per-account conservative badge suppression. Never changes TDLib read state.
+        private readonly ConcurrentDictionary<long, long> _ghostViewedLastMessage = new();
+        // In-progress exact-count bookkeeping; never used to change displayed counts yet.
+        private readonly ConcurrentDictionary<long, GhostUnreadSnapshot> _ghostUnreadSnapshots = new();
+
+        private void InvalidateGhostUnread(long chatId)
+        {
+            if (_ghostUnreadSnapshots.TryGetValue(chatId, out var snapshot)) snapshot.Invalidate();
+        }
+
+
+        private string GhostViewedKey(long chatId) => $"{Options.MyId}:{chatId}";
+
+        // UI-only refresh. Never changes the server's read status.
+        public void RefreshGhostUnreadBadges()
+        {
+            foreach (var chatId in _ghostViewedLastMessage.Keys)
+            {
+                _aggregator.Publish(new GhostLocalUnreadChanged(chatId));
+            }
+        }
+
+        // Until exact snapshots are available, retain the experimental last-visible badge behavior.
+        public int GetGhostUnreadCount(Chat chat)
+        {
+            if (AppSettings.GhostMode && AppSettings.GhostBlockRead && !chat.ViewAsTopics && !chat.IsMarkedAsUnread
+                && _ghostUnreadSnapshots.TryGetValue(chat.Id, out var snapshot)
+                && snapshot.TryGetCount(chat.UnreadCount, out var localCount))
+            {
+                return localCount;
+            }
+            return GhostLocallyViewedLastMessage(chat) ? 0 : chat.UnreadCount;
+        }
+
+        public bool GhostLocallyViewedLastMessage(Chat chat)
+        {
+            if (!AppSettings.GhostMode || !AppSettings.GhostBlockRead || chat.ViewAsTopics
+                || chat.IsMarkedAsUnread || chat.LastMessage == null || chat.LastMessage.IsOutgoing || Options.MyId == 0)
+            {
+                return false;
+            }
+
+            if (!_ghostViewedLastMessage.TryGetValue(chat.Id, out var id))
+            {
+                var store = SettingsStore.Local.GetContainer("GhostViewedLastMessage");
+                if (!store.TryGet(GhostViewedKey(chat.Id), out id)) return false;
+                _ghostViewedLastMessage[chat.Id] = id;
+            }
+            return id == chat.LastMessage.Id;
+        }
+
         public void ViewMessages(long chatId, MessageTopic topicId, Vector<long> messageIds, MessageSource source, bool forceRead)
         {
             if (AppSettings.GhostMode && AppSettings.GhostBlockRead)
             {
+                if (!forceRead && topicId == null && source is MessageSourceChatHistory && messageIds != null)
+                {
+                    _ghostUnreadSnapshots.GetOrAdd(chatId, _ => new GhostUnreadSnapshot()).MarkViewed(messageIds);
+                }
+                if (!forceRead && topicId == null && source is MessageSourceChatHistory && messageIds != null
+                    && TryGetChat(chatId, out var chat) && !chat.ViewAsTopics && chat.LastMessage != null
+                    && !chat.LastMessage.IsOutgoing && messageIds.Contains(chat.LastMessage.Id))
+                {
+                    var id = chat.LastMessage.Id;
+                    if (!_ghostViewedLastMessage.TryGetValue(chatId, out var previous) || previous != id)
+                    {
+                        _ghostViewedLastMessage[chatId] = id;
+                        if (Options.MyId != 0)
+                        {
+                            SettingsStore.Local.GetContainer("GhostViewedLastMessage").SetValue(GhostViewedKey(chatId), id);
+                        }
+                        _aggregator.Publish(new GhostLocalUnreadChanged(chatId));
+                    }
+                }
                 return;
             }
 
@@ -925,6 +1007,8 @@ namespace Telegram.Services
 
         private void Clear()
         {
+            _ghostViewedLastMessage.Clear();
+            _ghostUnreadSnapshots.Clear();
             _localTicksAtSync = 0;
             _serverTimeAtSync = 0;
             _options.Clear();
@@ -1146,6 +1230,25 @@ namespace Telegram.Services
             return (AppSettings.GhostBlockRead && (function is ViewMessages || function is OpenMessageContent))
                 || (AppSettings.GhostBlockTyping && function is SendChatAction)
                 || (AppSettings.GhostBlockStories && function is OpenStory);
+        }
+
+        // Requires Libraries/tdjson/ghost-offline.patch in the TDLib build.
+        // This is best effort; Ok means the request was queued, not that the server accepted it.
+        public void RefreshGhostOffline()
+        {
+            if (!AppSettings.GhostMode || !AppSettings.GhostBlockOnline)
+            {
+                return;
+            }
+
+            Options.Online = false;
+            Send(new SetOption("ghost_refresh_offline", new OptionValueBoolean(true)), result =>
+            {
+                if (result is Error error)
+                {
+                    Debug.WriteLine($"Ghost offline request failed: {error.Message}");
+                }
+            });
         }
 
         public void Send(Function function, Action<Object> handler = null)
@@ -3868,6 +3971,7 @@ namespace Telegram.Services
                             break;
                         case AuthorizationStateReady:
                             InitializeReady();
+                            RefreshGhostOffline();
                             break;
                     }
 
@@ -4148,6 +4252,7 @@ namespace Telegram.Services
 
                 case UpdateChatReadInbox updateChatReadInbox:
                     {
+                        InvalidateGhostUnread(updateChatReadInbox.ChatId);
                         if (_chats.TryGetValue(updateChatReadInbox.ChatId, out Chat value))
                         {
                             value.UnreadCount = updateChatReadInbox.UnreadCount;
@@ -4301,6 +4406,7 @@ namespace Telegram.Services
                     }
 
                 case UpdateConnectionState updateConnectionState:
+                    foreach (var snapshot in _ghostUnreadSnapshots.Values) snapshot.Invalidate();
                     _connectionState = updateConnectionState.State;
                     break;
                 case UpdateDefaultReactionType updateDefaultReactionType:
@@ -4681,9 +4787,11 @@ namespace Telegram.Services
                     SavedMessagesTopicCount = updateSavedMessagesTopicCount.TopicCount;
                     break;
                 case UpdateNewMessage updateNewMessage:
+                    InvalidateGhostUnread(updateNewMessage.Message.ChatId);
                     UpdateForumTopic(updateNewMessage.Message.ChatId, false, manager => manager.UpdateNewMessage(updateNewMessage.Message));
                     break;
                 case UpdateDeleteMessages updateDeleteMessages:
+                    InvalidateGhostUnread(updateDeleteMessages.ChatId);
                     UpdateChatLastMessage(updateDeleteMessages);
                     UpdateForumTopic(updateDeleteMessages.ChatId, false, manager => manager.UpdateDeleteMessages(updateDeleteMessages.MessageIds, updateDeleteMessages.IsPermanent, updateDeleteMessages.FromCache));
                     break;

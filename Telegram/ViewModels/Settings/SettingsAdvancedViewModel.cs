@@ -58,9 +58,10 @@ namespace Telegram.ViewModels.Settings
             set
             {
                 AppSettings.GhostMode = value;
+                ClientService.RefreshGhostUnreadBadges();
                 if (value && AppSettings.GhostBlockOnline)
                 {
-                    ClientService.Options.Online = false;
+                    ClientService.RefreshGhostOffline();
                 }
                 RaisePropertyChanged();
             }
@@ -72,6 +73,7 @@ namespace Telegram.ViewModels.Settings
             set
             {
                 AppSettings.GhostBlockRead = value;
+                ClientService.RefreshGhostUnreadBadges();
                 RaisePropertyChanged();
             }
         }
@@ -104,7 +106,7 @@ namespace Telegram.ViewModels.Settings
                 AppSettings.GhostBlockOnline = value;
                 if (value && AppSettings.GhostMode)
                 {
-                    ClientService.Options.Online = false;
+                    ClientService.RefreshGhostOffline();
                 }
                 RaisePropertyChanged();
             }

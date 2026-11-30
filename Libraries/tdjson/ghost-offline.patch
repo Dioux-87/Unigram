@@ -1,0 +1,25 @@
+diff --git a/td/telegram/OptionManager.cpp b/td/telegram/OptionManager.cpp
+index b464883..d8baf2f 100644
+--- a/td/telegram/OptionManager.cpp
++++ b/td/telegram/OptionManager.cpp
+@@ -920,6 +920,20 @@ void OptionManager::set_option(const string &name, td_api::object_ptr<td_api::Op
+   };
+ 
+   bool is_bot = td_->auth_manager_ != nullptr && td_->auth_manager_->is_authorized() && td_->auth_manager_->is_bot();
++  // Experimental Unigram Ghost command. Never turn an online client offline implicitly.
++  // Re-send the current offline status only after the client has requested offline.
++  if (name == "ghost_refresh_offline") {
++    if (value_constructor_id != td_api::optionValueBoolean::ID ||
++        !static_cast<const td_api::optionValueBoolean *>(value.get())->value_) {
++      return promise.set_error(400, "Option ghost_refresh_offline must be true");
++    }
++    if (td_->auth_manager_ == nullptr || !td_->auth_manager_->is_authorized() || is_bot ||
++        td_->online_manager_->is_online()) {
++      return promise.set_error(400, "Client is not authorized and offline");
++    }
++    td_->online_manager_->on_online_updated(true, true);
++    return promise.set_value(Unit());
++  }
+   switch (name[0]) {
+     case 'a':
+       if (set_boolean_option("always_parse_markdown")) {

@@ -173,6 +173,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "La patch TDLib non e' applicabile: compilazione interrotta." }
           git -C Libraries/tdlib apply ../tdjson/tdjson.patch
           if ($LASTEXITCODE -ne 0) { throw "Applicazione patch TDLib fallita." }
+          git -C Libraries/tdlib apply --check ../tdjson/ghost-offline.patch
+          if ($LASTEXITCODE -ne 0) { throw "Patch Ghost offline non applicabile." }
+          git -C Libraries/tdlib apply ../tdjson/ghost-offline.patch
+          if ($LASTEXITCODE -ne 0) { throw "Applicazione patch Ghost offline fallita." }
 
       - name: Build TDLib (tdjson.dll) - puo' volerci molto la prima volta
         run: |

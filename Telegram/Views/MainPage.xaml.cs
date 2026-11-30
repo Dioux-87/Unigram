@@ -500,6 +500,11 @@ namespace Telegram.Views
             Handle(update.ChatId, ChatCellUpdate.ReadInbox);
         }
 
+        public void Handle(GhostLocalUnreadChanged update)
+        {
+            Handle(update.ChatId, ChatCellUpdate.ReadInbox);
+        }
+
         public void Handle(UpdateChatUnreadTopicCount update)
         {
             Handle(update.ChatId, ChatCellUpdate.ReadInbox);
@@ -1590,6 +1595,7 @@ namespace Telegram.Views
                 .Subscribe<UpdateChatActiveStories>(Handle)
                 .Subscribe<UpdateChatIsMarkedAsUnread>(Handle)
                 .Subscribe<UpdateChatReadInbox>(Handle)
+                .Subscribe<GhostLocalUnreadChanged>(Handle)
                 .Subscribe<UpdateChatReadOutbox>(Handle)
                 .Subscribe<UpdateChatUnreadMentionCount>(Handle)
                 .Subscribe<UpdateChatUnreadReactionCount>(Handle)
