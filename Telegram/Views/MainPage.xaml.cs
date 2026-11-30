@@ -502,7 +502,8 @@ namespace Telegram.Views
 
         public void Handle(GhostLocalUnreadChanged update)
         {
-            Handle(update.ChatId, ChatCellUpdate.ReadInbox);
+            Handle(update.ChatId, ChatCellUpdate.ReadInbox | ChatCellUpdate.UnreadMentionCount);
+            this.BeginOnUIThread(() => ArchivedChats.UpdateChatListUnreadBadge());
         }
 
         public void Handle(UpdateChatUnreadTopicCount update)

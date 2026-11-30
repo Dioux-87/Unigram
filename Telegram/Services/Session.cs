@@ -56,6 +56,7 @@ namespace Telegram.Services
 
             Aggregator.Subscribe<UpdateUnreadMessageCount>(this, Handle)
                 .Subscribe<UpdateUnreadChatCount>(Handle)
+                .Subscribe<GhostLocalUnreadChanged>(Handle)
                 .Subscribe<UpdateAuthorizationState>(Handle);
 
             IsActive = active;
@@ -150,14 +151,14 @@ namespace Telegram.Services
 
             if (update.ChatList is ChatListMain)
             {
-                if (Settings.Notifications.IncludeMutedChats)
+                var total = update.UnreadCount;
+                var unmuted = update.UnreadUnmutedCount;
+                if (ClientService.TryGetGhostMessageCounts(update.ChatList, total, unmuted, out var localTotal, out var localUnmuted))
                 {
-                    UnreadCount = update.UnreadCount;
+                    total = localTotal;
+                    unmuted = localUnmuted;
                 }
-                else
-                {
-                    UnreadCount = update.UnreadUnmutedCount;
-                }
+                UnreadCount = Settings.Notifications.IncludeMutedChats ? total : unmuted;
             }
         }
 
@@ -170,15 +171,22 @@ namespace Telegram.Services
 
             if (update.ChatList is ChatListMain)
             {
-                if (Settings.Notifications.IncludeMutedChats)
+                var total = update.UnreadCount;
+                var unmuted = update.UnreadUnmutedCount;
+                if (ClientService.TryGetGhostFolderCounts(update.ChatList, total, unmuted, out var localTotal, out var localUnmuted))
                 {
-                    UnreadCount = update.UnreadCount;
+                    total = localTotal;
+                    unmuted = localUnmuted;
                 }
-                else
-                {
-                    UnreadCount = update.UnreadUnmutedCount;
-                }
+                UnreadCount = Settings.Notifications.IncludeMutedChats ? total : unmuted;
             }
+        }
+
+        public void Handle(GhostLocalUnreadChanged update)
+        {
+            var cached = ClientService.GetUnreadCount(new ChatListMain());
+            if (Settings.Notifications.CountUnreadMessages) Handle(cached.UnreadMessageCount);
+            else Handle(cached.UnreadChatCount);
         }
 
         #region Lifecycle

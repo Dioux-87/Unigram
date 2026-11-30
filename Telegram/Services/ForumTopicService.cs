@@ -255,7 +255,8 @@ namespace Telegram.Services
             if (update)
             {
                 // This is done to update unread counts for folders
-                if (count == 0 && _clientService.TryGetChat(_chatId, out Chat chat))
+                if (count == 0 && !(AppSettings.GhostMode && AppSettings.GhostBlockRead)
+                    && _clientService.TryGetChat(_chatId, out Chat chat))
                 {
                     _clientService.Send(new ViewMessages(_chatId, new[] { chat.LastMessage?.Id ?? 0 }, new MessageSourceChatHistory(), true));
                 }
@@ -1049,7 +1050,12 @@ namespace Telegram.Services
                 // _pendingLastReadInboxMessageId tries to workaround this issue by keeping track of currently sent messages and by invoking
                 // messages.readDiscussion only when updateReadChannelDiscussionInbox is not received in messages.sendMessage response.
                 // At the same time, ChatView.Bubbles.cs makes sure not to include outgoing messages when calling ViewMessages from a topic.
-                _clientService.ViewMessages(_chatId, topicForum, new[] { message.Id }, new MessageSourceForumTopicHistory(), false);
+                // In ghost mode this outgoing-message workaround must not advance the
+                // local incoming-read cursor or remove genuinely unread messages.
+                if (!(AppSettings.GhostMode && AppSettings.GhostBlockRead))
+                {
+                    _clientService.ViewMessages(_chatId, topicForum, new[] { message.Id }, new MessageSourceForumTopicHistory(), false);
+                }
             }
         }
 

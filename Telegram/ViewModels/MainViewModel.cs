@@ -40,6 +40,7 @@ namespace Telegram.ViewModels
         private readonly ICloudUpdateService _cloudUpdateService;
         private readonly IShortcutsService _shortcutService;
         private readonly IProfilePhotoService _profilePhotoService;
+        private readonly DebouncedProperty<bool> _ghostCountRefresh;
 
         public MainViewModel(IClientService clientService, ISettingsService settingsService, IStorageService storageService, IEventAggregator aggregator, INotificationsService pushService, IContactsService contactsService, IPasscodeService passcodeService, IVoipService voipService, ISettingsSearchService settingsSearchService, ICloudUpdateService cloudUpdateService, IShortcutsService shortcutService, IProfilePhotoService profilePhotoService)
             : base(clientService, settingsService, aggregator)
@@ -50,6 +51,7 @@ namespace Telegram.ViewModels
             _cloudUpdateService = cloudUpdateService;
             _shortcutService = shortcutService;
             _profilePhotoService = profilePhotoService;
+            _ghostCountRefresh = new DebouncedProperty<bool>(150, _ => RefreshGhostCounts());
 
             Folders = new ChatFolderCollection();
 
@@ -83,6 +85,7 @@ namespace Telegram.ViewModels
 
             Aggregator.Unsubscribe(Stories.Items);
             Aggregator.Unsubscribe(this);
+            BeginOnUIThread(() => _ghostCountRefresh.Cancel());
 
             if (Dispatcher != null && Dispatcher.HasThreadAccess)
             {
@@ -162,13 +165,22 @@ namespace Telegram.ViewModels
         {
             if (update.ChatList is ChatListMain)
             {
-                BeginOnUIThread(() =>
-                {
-                    UnreadCount = update.UnreadCount;
-                    UnreadUnmutedCount = update.UnreadUnmutedCount;
-                    UnreadMutedCount = update.UnreadCount - update.UnreadUnmutedCount;
-                });
+                BeginOnUIThread(() => ApplyGhostMessageCounts(update));
             }
+        }
+
+        private void ApplyGhostMessageCounts(UpdateUnreadMessageCount update)
+        {
+            var total = update.UnreadCount;
+            var unmuted = update.UnreadUnmutedCount;
+            if (ClientService.TryGetGhostMessageCounts(update.ChatList, total, unmuted, out var localTotal, out var localUnmuted))
+            {
+                total = localTotal;
+                unmuted = localUnmuted;
+            }
+            UnreadCount = total;
+            UnreadUnmutedCount = unmuted;
+            UnreadMutedCount = total - unmuted;
         }
 
         public void Handle(UpdateUnreadChatCount update)
@@ -179,11 +191,47 @@ namespace Telegram.ViewModels
                 {
                     if (folder.ChatList.AreTheSame(update.ChatList))
                     {
-                        folder.UpdateCount(update, base.Settings.Notifications.IncludeMutedChatsInFolderCounters);
+                        UpdateGhostFolderCount(folder, update);
                         return;
                     }
                 }
             });
+        }
+
+        private void UpdateGhostFolderCount(ChatFolderViewModel folder, UpdateUnreadChatCount update)
+        {
+            if (ClientService.TryGetGhostFolderCounts(folder.ChatList, update.UnreadCount, update.UnreadUnmutedCount,
+                out var total, out var unmuted))
+            {
+                folder.UpdateCount(update, base.Settings.Notifications.IncludeMutedChatsInFolderCounters, total, unmuted);
+            }
+            else
+            {
+                folder.UpdateCount(update, base.Settings.Notifications.IncludeMutedChatsInFolderCounters);
+            }
+        }
+
+        public void Handle(GhostLocalUnreadChanged update)
+        {
+            // Many visible chats may load their local markers together; coalesce
+            // rescans of folders instead of enumerating every chat for every marker.
+            BeginOnUIThread(() => _ghostCountRefresh.Set(true));
+        }
+
+        private void RefreshGhostCounts()
+        {
+            foreach (var folder in _folders)
+            {
+                var count = ClientService.GetUnreadCount(folder.ChatList);
+                // GetUnreadCount creates a zero-valued placeholder until TDLib's
+                // first update arrives. It is not a real zero count.
+                if (count?.UnreadChatCount?.ChatList != null)
+                {
+                    UpdateGhostFolderCount(folder, count.UnreadChatCount);
+                }
+            }
+            var mainCount = ClientService.GetUnreadCount(new ChatListMain()).UnreadMessageCount;
+            if (mainCount?.ChatList is ChatListMain) ApplyGhostMessageCounts(mainCount);
         }
 
         public void Handle(UpdateDeleteMessages update)
@@ -267,7 +315,7 @@ namespace Telegram.ViewModels
                         continue;
                     }
 
-                    folder.UpdateCount(unreadCount.UnreadChatCount, base.Settings.Notifications.IncludeMutedChatsInFolderCounters);
+                    UpdateGhostFolderCount(folder, unreadCount.UnreadChatCount);
                 }
             }
             else
@@ -404,8 +452,7 @@ namespace Telegram.ViewModels
             UpdateChatFolders(ClientService.ChatFolders, ClientService.MainChatListPosition);
 
             var unreadCount = ClientService.GetUnreadCount(new ChatListMain());
-            UnreadCount = unreadCount.UnreadMessageCount.UnreadCount;
-            UnreadMutedCount = unreadCount.UnreadMessageCount.UnreadCount - unreadCount.UnreadMessageCount.UnreadUnmutedCount;
+            ApplyGhostMessageCounts(unreadCount.UnreadMessageCount);
 
             Aggregator.Publish(new UpdateActiveCall());
 
@@ -421,6 +468,7 @@ namespace Telegram.ViewModels
         {
             Aggregator.Subscribe<UpdateUnreadMessageCount>(this, Handle)
                 .Subscribe<UpdateUnreadChatCount>(Handle)
+                .Subscribe<GhostLocalUnreadChanged>(Handle)
                 .Subscribe<UpdateDeleteMessages>(Handle)
                 .Subscribe<UpdateChatFolders>(Handle)
                 .Subscribe<UpdateChatJoinResult>(Handle)
@@ -705,11 +753,11 @@ namespace Telegram.ViewModels
 
         public bool ShowCount => UnreadCount > 0;
 
-        public void UpdateCount(UpdateUnreadChatCount update, bool includeMutedChats)
+        public void UpdateCount(UpdateUnreadChatCount update, bool includeMutedChats, int? localCount = null, int? localUnmuted = null)
         {
-            var unreadCount = update.UnreadCount;
-            var unreadUnmutedCount = update.UnreadUnmutedCount;
-            var unreadMutedCount = update.UnreadCount - update.UnreadUnmutedCount;
+            var unreadCount = localCount ?? update.UnreadCount;
+            var unreadUnmutedCount = localUnmuted ?? update.UnreadUnmutedCount;
+            var unreadMutedCount = unreadCount - unreadUnmutedCount;
 
             if (unreadMutedCount > 0 && unreadUnmutedCount == 0 && includeMutedChats)
             {

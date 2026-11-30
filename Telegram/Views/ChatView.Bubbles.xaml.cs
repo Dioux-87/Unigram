@@ -616,7 +616,10 @@ namespace Telegram.Views
 
                 // This is a workaround for a bug in messages.readDiscussion that causes sent messages
                 // to be marked as read and consequently blocks following updateReadChannelDiscussionOutbox
-                if (tracked && (i < panel.LastVisibleIndex || lastVisibleIsLastMessage) && (ViewModel.ForumTopic == null || !message.IsOutgoing || (message.IsOutgoing && message.UnreadReactions?.Count > 0)))
+                if (tracked && (i < panel.LastVisibleIndex || lastVisibleIsLastMessage)
+                    && (ViewModel.ForumTopic == null || !message.IsOutgoing || (message.IsOutgoing && message.UnreadReactions?.Count > 0))
+                    // Ghost topic bookkeeping must never count outgoing messages as incoming unread.
+                    && !(AppSettings.GhostMode && AppSettings.GhostBlockRead && ViewModel.ForumTopic != null && message.IsOutgoing))
                 {
                     if (message.Content is MessageAlbum album)
                     {

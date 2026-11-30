@@ -29,7 +29,9 @@ namespace Telegram.Services
         {
             lock (_gate)
             {
-                if (startRevision != _revision || !complete)
+                // A stale scan must not invalidate a newer successfully installed snapshot.
+                if (startRevision != _revision) return false;
+                if (!complete)
                 {
                     _complete = false;
                     return false;
@@ -41,6 +43,9 @@ namespace Telegram.Services
                 }
                 _seen.IntersectWith(_unread);
                 _complete = true;
+                // Accept only one scan per revision: another scan that began at
+                // the same revision may describe a different point in time.
+                _revision++;
                 return true;
             }
         }

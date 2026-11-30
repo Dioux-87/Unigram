@@ -386,6 +386,27 @@ namespace Telegram.Controls.Cells
             UpdateMinithumbnail(thumbnail);
         }
 
+        // Refresh the archive badge without loading chats or issuing a read request.
+        public void UpdateChatListUnreadBadge()
+        {
+            if (_clientService == null || !_templateApplied || _chatList is not ChatListArchive) return;
+            var server = _clientService.GetUnreadCount(_chatList).UnreadChatCount;
+            // A placeholder without a chat list means TDLib has not sent a count yet.
+            if (server?.ChatList is not ChatListArchive) return;
+            var total = server.UnreadCount;
+            if (_clientService.TryGetGhostFolderCounts(_chatList, server.UnreadCount, server.UnreadUnmutedCount,
+                out var adjusted, out _)) total = adjusted;
+            UnreadBadge.Visibility = total > 0 ? Visibility.Visible : Visibility.Collapsed;
+            UnreadBadge.Text = total.ToString();
+            UnreadBadge.IsUnmuted = false;
+            if (CompactBadge != null)
+            {
+                CompactBadgeRoot.Visibility = UnreadBadge.Visibility;
+                CompactBadge.Text = UnreadBadge.Text;
+                CompactBadge.IsUnmuted = false;
+            }
+        }
+
         public async void UpdateChatList(IClientService clientService, ChatList chatList)
         {
             _clientService = clientService;
@@ -416,17 +437,7 @@ namespace Telegram.Controls.Cells
 
                 UpdateTicks(false, MessageTicksState.None);
 
-                var unreadCount = clientService.GetUnreadCount(chatList);
-                UnreadBadge.Visibility = unreadCount.UnreadChatCount.UnreadCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-                UnreadBadge.Text = unreadCount.UnreadChatCount.UnreadCount.ToString();
-                UnreadBadge.IsUnmuted = false;
-
-                if (CompactBadge != null)
-                {
-                    CompactBadgeRoot.Visibility = UnreadBadge.Visibility;
-                    CompactBadge.Text = UnreadBadge.Text;
-                    CompactBadge.IsUnmuted = false;
-                }
+                UpdateChatListUnreadBadge();
 
                 BriefLabel.Inlines.Clear();
 
@@ -805,13 +816,16 @@ namespace Telegram.Controls.Cells
                 ? _clientService.UnreadTopicCount(chat.Id)
                 : _clientService.GetGhostUnreadCount(chat);
 
+            // Only suppress a mention when the single server-unread mention is
+            // the actual last message and that message was viewed locally.
+            var unreadMentionCount = GhostUnreadMentionCount(chat);
             PinnedIcon.Visibility = unreadCount == 0
-                && chat.UnreadMentionCount == 0
+                && unreadMentionCount == 0
                 && chat.UnreadPollVoteCount == 0
                 && !chat.IsMarkedAsUnread
                 && (position?.IsPinned ?? false) ? Visibility.Visible : Visibility.Collapsed;
 
-            var unread = (unreadCount > 0 || chat.IsMarkedAsUnread) ? unreadCount == 1 && chat.UnreadMentionCount == 1 && chat.LastMessage?.ContainsUnreadMention is true ? Visibility.Collapsed : Visibility.Visible : Visibility.Collapsed;
+            var unread = (unreadCount > 0 || chat.IsMarkedAsUnread) ? unreadCount == 1 && unreadMentionCount == 1 && chat.LastMessage?.ContainsUnreadMention is true ? Visibility.Collapsed : Visibility.Visible : Visibility.Collapsed;
             if (unread == Visibility.Visible)
             {
                 UnreadBadge.Visibility = Visibility.Visible;
@@ -851,6 +865,17 @@ namespace Telegram.Controls.Cells
 
         }
 
+        private int GhostUnreadMentionCount(Chat chat)
+        {
+            if (!chat.ViewAsTopics && chat.UnreadMentionCount == 1
+                && chat.LastMessage?.ContainsUnreadMention is true
+                && _clientService.GhostLocallyViewedLastMessage(chat))
+            {
+                return 0;
+            }
+            return chat.UnreadMentionCount;
+        }
+
         public void UpdateChatUnreadMentionCount(Chat chat, ChatPosition position = null, bool updateBotOpen = true)
         {
             if (_clientService == null || !_templateApplied)
@@ -860,12 +885,13 @@ namespace Telegram.Controls.Cells
 
             UpdateChatReadInbox(chat, position, false);
 
-            var unread = chat.UnreadMentionCount > 0 || chat.UnreadReactionCount > 0 || chat.UnreadPollVoteCount > 0;
+            var unreadMentionCount = GhostUnreadMentionCount(chat);
+            var unread = unreadMentionCount > 0 || chat.UnreadReactionCount > 0 || chat.UnreadPollVoteCount > 0;
             if (unread)
             {
                 UnreadMentionsBadge.Visibility = Visibility.Visible;
-                UnreadMentionsLabel.Text = chat.UnreadMentionCount > 0 ? Icons.MentionFilled : chat.UnreadReactionCount > 0 ? Icons.HeartFilled : Icons.PollFilled;
-                UnreadMentionsBrush.Color = chat.UnreadMentionCount > 0 ? Color.FromArgb(0xFF, 0x00, 0x7a, 0xff) : chat.UnreadReactionCount > 0 ? Color.FromArgb(0xFF, 0xff, 0x2d, 0x55) : Color.FromArgb(0xFF, 0xaf, 0x52, 0xde);
+                UnreadMentionsLabel.Text = unreadMentionCount > 0 ? Icons.MentionFilled : chat.UnreadReactionCount > 0 ? Icons.HeartFilled : Icons.PollFilled;
+                UnreadMentionsBrush.Color = unreadMentionCount > 0 ? Color.FromArgb(0xFF, 0x00, 0x7a, 0xff) : chat.UnreadReactionCount > 0 ? Color.FromArgb(0xFF, 0xff, 0x2d, 0x55) : Color.FromArgb(0xFF, 0xaf, 0x52, 0xde);
                 PinnedIcon.Opacity = 0;
             }
             else
