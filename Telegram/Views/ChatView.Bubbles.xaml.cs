@@ -591,6 +591,14 @@ namespace Telegram.Views
                     ViewModel.PollVotes.SetLastViewedMessage(message.Id);
                 }
 
+                // Display-only observations: do not send reads or mutate message state.
+                // Albums and topics need separate bookkeeping and are intentionally excluded.
+                if (tracked && ViewModel.TopicId == null && message.Content is not MessageAlbum)
+                {
+                    ViewModel.ClientService.RecordGhostViewedIndicators(message.ChatId, message.Id,
+                        message.ContainsUnreadMention, message.UnreadReactions?.Count > 0);
+                }
+
                 if (message.ContainsUnreadMention && tracked)
                 {
                     ViewModel.Mentions.SetLastViewedMessage(message.Id);

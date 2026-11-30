@@ -1,4 +1,4 @@
-// Experimental local bookkeeping. Not connected to the UI or TDLib yet.
+// Experimental display-only local bookkeeping.
 // Completeness must be established by the caller, not inferred from a matching count.
 using System.Collections.Generic;
 
@@ -25,6 +25,19 @@ namespace Telegram.Services
             }
         }
 
+        // Clear both unread and viewed IDs when a Ghost session is reset. Keep
+        // the revision monotonic so scans from before the reset cannot commit.
+        public void Reset()
+        {
+            lock (_gate)
+            {
+                _unread.Clear();
+                _seen.Clear();
+                _complete = false;
+                _revision++;
+            }
+        }
+
         public bool TryReplaceUnread(long startRevision, IEnumerable<long> ids, bool complete)
         {
             lock (_gate)
@@ -36,11 +49,15 @@ namespace Telegram.Services
                     _complete = false;
                     return false;
                 }
-                _unread.Clear();
+                // Build separately: a failing or interrupted enumeration must not
+                // leave a partial set marked complete as if it were authoritative.
+                var replacement = new HashSet<long>();
                 foreach (var id in ids)
                 {
-                    if (id > 0) _unread.Add(id);
+                    if (id > 0) replacement.Add(id);
                 }
+                _unread.Clear();
+                _unread.UnionWith(replacement);
                 _seen.IntersectWith(_unread);
                 _complete = true;
                 // Accept only one scan per revision: another scan that began at
@@ -50,23 +67,35 @@ namespace Telegram.Services
             }
         }
 
-        public void MarkViewed(IEnumerable<long> ids)
+        public bool MarkViewed(IEnumerable<long> ids)
         {
             lock (_gate)
             {
+                var changed = false;
                 // Retain visible IDs even before an unread snapshot has been built.
-                // Pruning can leave an already-viewed message counted as unread, but
-                // must never make an unseen message disappear from the count.
+                // Pruning may overcount, but must not hide an unseen message.
                 foreach (var id in ids)
                 {
-                    if (id > 0) _seen.Add(id);
+                    if (id > 0) changed |= _seen.Add(id);
                 }
                 if (_seen.Count > 10000)
                 {
                     _seen.Clear();
                     _complete = false;
                     _revision++;
+                    changed = true;
                 }
+                return changed;
+            }
+        }
+
+        public long[] GetViewedIds()
+        {
+            lock (_gate)
+            {
+                var result = new long[_seen.Count];
+                _seen.CopyTo(result);
+                return result;
             }
         }
 

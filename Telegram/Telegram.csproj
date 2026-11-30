@@ -2081,6 +2081,8 @@
     <Compile Include="Services\SettingsService.cs" />
     <Compile Include="Services\AppSettings.cs" />
     <Compile Include="Services\GhostUnreadSnapshot.cs" />
+    <Compile Include="Services\GhostNativeSnapshotCodec.cs" />
+    <Compile Include="Services\GhostViewedIdsCodec.cs" />
     <Compile Include="Services\NightModeService.cs" />
     <Compile Include="Services\Settings\SettingsStore.cs" />
     <Compile Include="Services\Settings\PencilSettings.cs" />

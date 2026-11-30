@@ -1,0 +1,162 @@
+--- a/td/telegram/MessagesManager.h
++++ b/td/telegram/MessagesManager.h
+@@ -163,6 +163,14 @@
+   MessagesManager &operator=(MessagesManager &&) = delete;
+   ~MessagesManager() final;
+ 
++  // Experimental query: display-only; -1 means that the answer is unknown.
++  // Must be called on the MessagesManager actor. Does not mark messages read.
++  int32 get_ghost_unread_count(DialogId dialog_id, MessageId locally_seen_message_id) const;
++
++  // Experimental exact identity snapshot; false means incomplete or unavailable.
++  bool get_ghost_unread_message_ids(DialogId dialog_id, vector<MessageId> &result) const;
++  void get_ghost_unread_option(DialogId dialog_id, Promise<td_api::object_ptr<td_api::OptionValue>> &&promise);
++
+   static bool is_invalid_poll_message(const telegram_api::Message *message);
+ 
+   static int64 get_required_paid_message_star_count(int32 error_code, Slice error_message);
+--- a/td/telegram/MessagesManager.cpp
++++ b/td/telegram/MessagesManager.cpp
+@@ -17145,6 +17145,108 @@
+   return Status::OK();
+ }
+ 
++// Experimental display-only count using the same ordered-message accounting
++// as read_history_inbox, but without mutating the dialog or sending a request.
++// Negative means that we cannot prove an answer from currently cached history.
++int32 MessagesManager::get_ghost_unread_count(DialogId dialog_id, MessageId locally_seen_message_id) const {
++  const auto *d = get_dialog(dialog_id);
++  if (d == nullptr || running_get_difference_ || dialog_id.get_type() == DialogType::SecretChat ||
++      !d->is_last_read_inbox_message_id_inited || !d->last_message_id.is_valid() ||
++      !locally_seen_message_id.is_valid() || locally_seen_message_id.is_scheduled() ||
++      locally_seen_message_id.is_yet_unsent() || locally_seen_message_id > d->last_message_id ||
++      d->server_unread_count < 0 || d->local_unread_count < 0) {
++    return -1;
++  }
++  const int64 total = static_cast<int64>(d->server_unread_count) + d->local_unread_count;
++  if (total > std::numeric_limits<int32>::max()) {
++    return -1;
++  }
++  if (locally_seen_message_id <= d->last_read_inbox_message_id) {
++    return static_cast<int32>(total);
++  }
++  const auto server = d->ordered_messages.calc_new_unread_count(
++      locally_seen_message_id, d->last_read_inbox_message_id, d->server_unread_count, d->last_message_id,
++      get_is_counted_as_unread(d, MessageType::Server), -1);
++  if (server < 0 || server > d->server_unread_count) {
++    return -1;
++  }
++  const auto local = d->local_unread_count == 0 ? 0 : d->ordered_messages.calc_new_unread_count(
++      locally_seen_message_id, d->last_read_inbox_message_id, d->local_unread_count, d->last_message_id,
++      get_is_counted_as_unread(d, MessageType::Local), -1);
++  if (local < 0 || local > d->local_unread_count) {
++    return -1;
++  }
++  return server + local;
++}
++
++// Read-only snapshot, limited to complete contiguous in-memory history.
++// The result is not a read operation, and MUST be invalidated by every relevant
++// update before being used. The caller must also validate synchronization state.
++bool MessagesManager::get_ghost_unread_message_ids(DialogId dialog_id, vector<MessageId> &result) const {
++  result.clear();
++  const auto *d = get_dialog(dialog_id);
++  if (d == nullptr || running_get_difference_ || dialog_id.get_type() == DialogType::SecretChat ||
++      !d->is_last_read_inbox_message_id_inited || !d->last_read_inbox_message_id.is_valid() ||
++      !d->last_message_id.is_valid() || d->server_unread_count < 0 || d->local_unread_count < 0) {
++    return false;
++  }
++  const int64 total = static_cast<int64>(d->server_unread_count) + d->local_unread_count;
++  constexpr int64 limit = 10000;
++  if (total > limit) {
++    return false;
++  }
++  auto it = d->ordered_messages.get_const_iterator(d->last_message_id);
++  if (*it == nullptr || (*it)->get_message_id() != d->last_message_id) {
++    return false;
++  }
++  const auto server_filter = get_is_counted_as_unread(d, MessageType::Server);
++  const auto local_filter = get_is_counted_as_unread(d, MessageType::Local);
++  vector<MessageId> ids;
++  int32 server_count = 0;
++  int32 local_count = 0;
++  while (*it != nullptr && (*it)->get_message_id() > d->last_read_inbox_message_id) {
++    auto id = (*it)->get_message_id();
++    if (server_filter(id)) {
++      server_count++;
++      ids.push_back(id);
++    } else if (local_filter(id)) {
++      local_count++;
++      ids.push_back(id);
++    }
++    if (ids.size() > static_cast<size_t>(limit)) {
++      return false;
++    }
++    --it;
++  }
++  // Reaching nullptr can mean a gap, not the beginning of complete history.
++  if (*it == nullptr || server_count != d->server_unread_count || local_count != d->local_unread_count) {
++    return false;
++  }
++  result = std::move(ids);
++  return true;
++}
++
++// Private extension to getOption. Each response describes one actor-consistent
++// snapshot; clients still need to reject results when a newer update arrives.
++void MessagesManager::get_ghost_unread_option(
++    DialogId dialog_id, Promise<td_api::object_ptr<td_api::OptionValue>> &&promise) {
++  vector<MessageId> ids;
++  if (!get_ghost_unread_message_ids(dialog_id, ids)) {
++    return promise.set_value(td_api::make_object<td_api::optionValueEmpty>());
++  }
++  const auto *d = get_dialog(dialog_id);
++  if (d == nullptr) {
++    return promise.set_value(td_api::make_object<td_api::optionValueEmpty>());
++  }
++  string value = "1:" + std::to_string(d->last_read_inbox_message_id.get()) + ":" +
++                 std::to_string(d->last_message_id.get()) + ":" + std::to_string(ids.size()) + ":";
++  for (size_t i = 0; i < ids.size(); ++i) {
++    if (i != 0) value += ",";
++    value += std::to_string(ids[i].get());
++  }
++  promise.set_value(td_api::make_object<td_api::optionValueString>(std::move(value)));
++}
++
+ void MessagesManager::read_dialog_inbox(Dialog *d, MessageId max_message_id) {
+   if (max_message_id == MessageId()) {
+     return;
+--- a/td/telegram/Requests.cpp
++++ b/td/telegram/Requests.cpp
+@@ -195,6 +195,8 @@
+ #include "td/utils/Slice.h"
+ #include "td/utils/Status.h"
+ 
++#include <charconv>
++#include <system_error>
+ #include <tuple>
+ #include <type_traits>
+ #include <utility>
+@@ -8645,6 +8647,22 @@
+ void Requests::on_request(uint64 id, td_api::getOption &request) {
+   CLEAN_INPUT_STRING(request.name_);
+   CREATE_REQUEST_PROMISE();
++  // Internal extension: no network request and no read state change.
++  constexpr auto prefix = "ghost_unread_snapshot_v1:";
++  if (request.name_.compare(0, sizeof("ghost_unread_snapshot_v1:") - 1, prefix) == 0) {
++    auto begin = request.name_.data() + sizeof("ghost_unread_snapshot_v1:") - 1;
++    auto end = request.name_.data() + request.name_.size();
++    int64 chat_id = 0;
++    auto parsed = std::from_chars(begin, end, chat_id);
++    if (parsed.ec != std::errc() || parsed.ptr != end || !DialogId(chat_id).is_valid()) {
++      return promise.set_error(Status::Error(400, "Invalid ghost snapshot chat identifier"));
++    }
++    if (td_->messages_manager_actor_.empty()) {
++      return promise.set_value(td_api::make_object<td_api::optionValueEmpty>());
++    }
++    return send_closure(td_->messages_manager_actor_, &MessagesManager::get_ghost_unread_option,
++                        DialogId(chat_id), std::move(promise));
++  }
+   td_->option_manager_->get_option(request.name_, std::move(promise));
+ }
+ 

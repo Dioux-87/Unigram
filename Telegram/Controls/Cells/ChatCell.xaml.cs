@@ -867,13 +867,8 @@ namespace Telegram.Controls.Cells
 
         private int GhostUnreadMentionCount(Chat chat)
         {
-            if (!chat.ViewAsTopics && chat.UnreadMentionCount == 1
-                && chat.LastMessage?.ContainsUnreadMention is true
-                && _clientService.GhostLocallyViewedLastMessage(chat))
-            {
-                return 0;
-            }
-            return chat.UnreadMentionCount;
+            _clientService.GetGhostIndicatorCounts(chat, out var mentions, out _);
+            return mentions;
         }
 
         public void UpdateChatUnreadMentionCount(Chat chat, ChatPosition position = null, bool updateBotOpen = true)
@@ -885,13 +880,13 @@ namespace Telegram.Controls.Cells
 
             UpdateChatReadInbox(chat, position, false);
 
-            var unreadMentionCount = GhostUnreadMentionCount(chat);
-            var unread = unreadMentionCount > 0 || chat.UnreadReactionCount > 0 || chat.UnreadPollVoteCount > 0;
+            _clientService.GetGhostIndicatorCounts(chat, out var unreadMentionCount, out var unreadReactionCount);
+            var unread = unreadMentionCount > 0 || unreadReactionCount > 0 || chat.UnreadPollVoteCount > 0;
             if (unread)
             {
                 UnreadMentionsBadge.Visibility = Visibility.Visible;
-                UnreadMentionsLabel.Text = unreadMentionCount > 0 ? Icons.MentionFilled : chat.UnreadReactionCount > 0 ? Icons.HeartFilled : Icons.PollFilled;
-                UnreadMentionsBrush.Color = unreadMentionCount > 0 ? Color.FromArgb(0xFF, 0x00, 0x7a, 0xff) : chat.UnreadReactionCount > 0 ? Color.FromArgb(0xFF, 0xff, 0x2d, 0x55) : Color.FromArgb(0xFF, 0xaf, 0x52, 0xde);
+                UnreadMentionsLabel.Text = unreadMentionCount > 0 ? Icons.MentionFilled : unreadReactionCount > 0 ? Icons.HeartFilled : Icons.PollFilled;
+                UnreadMentionsBrush.Color = unreadMentionCount > 0 ? Color.FromArgb(0xFF, 0x00, 0x7a, 0xff) : unreadReactionCount > 0 ? Color.FromArgb(0xFF, 0xff, 0x2d, 0x55) : Color.FromArgb(0xFF, 0xaf, 0x52, 0xde);
                 PinnedIcon.Opacity = 0;
             }
             else

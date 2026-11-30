@@ -177,6 +177,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Patch Ghost offline non applicabile." }
           git -C Libraries/tdlib apply ../tdjson/ghost-offline.patch
           if ($LASTEXITCODE -ne 0) { throw "Applicazione patch Ghost offline fallita." }
+          git -C Libraries/tdlib apply --check ../tdjson/ghost-unread-snapshot.patch
+          if ($LASTEXITCODE -ne 0) { throw "Patch Ghost contatore non applicabile." }
+          git -C Libraries/tdlib apply ../tdjson/ghost-unread-snapshot.patch
+          if ($LASTEXITCODE -ne 0) { throw "Applicazione patch Ghost contatore fallita." }
 
       - name: Build TDLib (tdjson.dll) - puo' volerci molto la prima volta
         run: |
