@@ -5110,14 +5110,15 @@ namespace Telegram.Services
                     UpdateForumTopic(updateNewMessage.Message.ChatId, false, manager => manager.UpdateNewMessage(updateNewMessage.Message));
                     break;
                 case UpdateDeleteMessages updateDeleteMessages:
-                    // A cache eviction is not a deletion on Telegram. It still
-                    // invalidates a snapshot, but does not invalidate the marker.
+                    // Evicting cached messages does not change the server unread
+                    // set. Keep a verified snapshot rather than showing old counts.
                     if (!updateDeleteMessages.FromCache)
                     {
                         ForgetGhostViewedMarker(updateDeleteMessages.ChatId);
                         ResetGhostIndicators(updateDeleteMessages.ChatId, true, true);
                     }
-                    InvalidateGhostUnread(updateDeleteMessages.ChatId);
+                    if (_ghostUnreadSnapshots.TryGetValue(updateDeleteMessages.ChatId, out var deleteSnapshot))
+                        deleteSnapshot.OnMessagesDeleted(updateDeleteMessages.FromCache);
                     UpdateChatLastMessage(updateDeleteMessages);
                     UpdateForumTopic(updateDeleteMessages.ChatId, false, manager => manager.UpdateDeleteMessages(updateDeleteMessages.MessageIds, updateDeleteMessages.IsPermanent, updateDeleteMessages.FromCache));
                     _aggregator.Publish(new GhostLocalUnreadChanged(updateDeleteMessages.ChatId));

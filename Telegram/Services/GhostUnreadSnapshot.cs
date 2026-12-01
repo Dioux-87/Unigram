@@ -25,6 +25,13 @@ namespace Telegram.Services
             }
         }
 
+        // A cache eviction makes data less accessible but does not change which
+        // messages are unread on Telegram. Real deletions must invalidate.
+        public void OnMessagesDeleted(bool fromCache)
+        {
+            if (!fromCache) Invalidate();
+        }
+
         // Clear both unread and viewed IDs when a Ghost session is reset. Keep
         // the revision monotonic so scans from before the reset cannot commit.
         public void Reset()
@@ -58,7 +65,10 @@ namespace Telegram.Services
                 }
                 _unread.Clear();
                 _unread.UnionWith(replacement);
-                _seen.IntersectWith(_unread);
+                // Do not discard observed IDs absent from this snapshot. A visible
+                // message can be observed before its unread-count update arrives.
+                // Intersect only while calculating, so that such a message remains
+                // seen if it appears in a later authoritative snapshot.
                 _complete = true;
                 // Accept only one scan per revision: another scan that began at
                 // the same revision may describe a different point in time.

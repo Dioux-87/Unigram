@@ -658,7 +658,9 @@ namespace Telegram.ViewModels
                     return _forumTopic?.UnreadCount ?? 0;
                 }
 
-                return _chat?.UnreadCount ?? 0;
+                // Use the same display-only Ghost count as the chat list badge.
+                // The service falls back to the server count if it cannot verify it.
+                return _chat == null ? 0 : ClientService.GetGhostUnreadCount(_chat);
             }
         }
 

@@ -37,6 +37,7 @@ namespace Telegram.ViewModels
                 .Subscribe<UpdateChatReadOutbox>(Handle)
                 .Subscribe<UpdateForumTopicReadOutbox>(Handle)
                 .Subscribe<UpdateChatReadInbox>(Handle)
+                .Subscribe<GhostLocalUnreadChanged>(Handle)
                 .Subscribe<UpdateForumTopicReadInbox>(Handle)
                 .Subscribe<UpdateChatDraftMessage>(Handle)
                 .Subscribe<UpdateForumTopicDraftMessage>(Handle)
@@ -649,6 +650,16 @@ namespace Telegram.ViewModels
                 {
                     RaisePropertyChanged(nameof(UnreadCount));
                 });
+            }
+        }
+
+        // Refresh the scroll-to-bottom unread badge when Ghost's local count
+        // changes; this notification does not send a read request to TDLib.
+        public void Handle(GhostLocalUnreadChanged update)
+        {
+            if (update.ChatId == _chat?.Id && Type == DialogType.History && !IsDirectMessagesGroup)
+            {
+                BeginOnUIThread(() => RaisePropertyChanged(nameof(UnreadCount)));
             }
         }
 
