@@ -86,10 +86,6 @@ namespace Telegram.Services
         void ViewMessages(long chatId, MessageTopic topicId, Vector<long> messageIds, MessageSource source, bool forceRead);
         bool GhostLocallyViewedLastMessage(Chat chat);
         int GetGhostUnreadCount(Chat chat);
-        void RecordGhostViewedIndicators(long chatId, long messageId, bool mention, bool reaction);
-        void GetGhostIndicatorCounts(Chat chat, out int mentions, out int reactions);
-        bool TryGetGhostFolderCounts(ChatList list, int serverTotal, int serverUnmuted, out int total, out int unmuted);
-        bool TryGetGhostMessageCounts(ChatList list, int serverTotal, int serverUnmuted, out int total, out int unmuted);
         void RefreshGhostUnreadBadges();
 
         Task<Object> GetStarTransactionsAsync(MessageSender ownerId, string subscriptionId, TransactionDirection direction, string offset, int limit);
@@ -520,143 +516,8 @@ namespace Telegram.Services
 
         // Per-account conservative badge suppression. Never changes TDLib read state.
         private readonly ConcurrentDictionary<long, long> _ghostViewedLastMessage = new();
-        // Display-only baseline: never sends reads to Telegram.
-        private readonly ConcurrentDictionary<long, (long ServerCursor, int ServerCount)> _ghostBadgeBaselines = new();
-        // Session-only, display-only observations; server objects are never modified.
-        private sealed class GhostIndicatorState
-        {
-            private readonly object _gate = new();
-            private readonly HashSet<long> _mentions = new();
-            private readonly HashSet<long> _reactions = new();
-            private int _mentionServerCount = -1;
-            private int _reactionServerCount = -1;
-
-            public bool Record(long messageId, bool mention, bool reaction, int mentionCount, int reactionCount)
-            {
-                lock (_gate)
-                {
-                    var changed = false;
-                    if (mention && mentionCount > 0)
-                    {
-                        if (_mentionServerCount != mentionCount) { _mentions.Clear(); _mentionServerCount = mentionCount; }
-                        changed |= _mentions.Add(messageId);
-                    }
-                    if (reaction && reactionCount > 0)
-                    {
-                        if (_reactionServerCount != reactionCount) { _reactions.Clear(); _reactionServerCount = reactionCount; }
-                        changed |= _reactions.Add(messageId);
-                    }
-                    return changed;
-                }
-            }
-
-            public void GetCounts(int serverMentions, int serverReactions, out int mentions, out int reactions)
-            {
-                lock (_gate)
-                {
-                    // Hide only if every server-counted item was individually seen.
-                    mentions = serverMentions > 0 && serverMentions == _mentionServerCount && _mentions.Count == serverMentions ? 0 : serverMentions;
-                    reactions = serverReactions > 0 && serverReactions == _reactionServerCount && _reactions.Count == serverReactions ? 0 : serverReactions;
-                }
-            }
-            public void ResetMentions() { lock (_gate) { _mentions.Clear(); _mentionServerCount = -1; } }
-            public void ResetReactions() { lock (_gate) { _reactions.Clear(); _reactionServerCount = -1; } }
-        }
-        private readonly ConcurrentDictionary<long, GhostIndicatorState> _ghostIndicators = new();
-
-        private void ClearGhostIndicators()
-        {
-            var affectedChats = _ghostIndicators.Keys.ToArray();
-            _ghostIndicators.Clear();
-            foreach (var chatId in affectedChats) _aggregator.Publish(new GhostLocalUnreadChanged(chatId));
-        }
-
-        private void ResetGhostIndicators(long chatId, bool mentions, bool reactions)
-        {
-            if (_ghostIndicators.TryGetValue(chatId, out var state))
-            {
-                if (mentions) state.ResetMentions();
-                if (reactions) state.ResetReactions();
-            }
-        }
-
-        public void RecordGhostViewedIndicators(long chatId, long messageId, bool mention, bool reaction)
-        {
-            if (!AppSettings.GhostMode || !AppSettings.GhostBlockRead || messageId <= 0
-                || (!mention && !reaction) || !TryGetChat(chatId, out var chat) || chat.ViewAsTopics
-                || !SupportsGhostBadgeBaseline(chat)) return;
-            var state = _ghostIndicators.GetOrAdd(chatId, _ => new GhostIndicatorState());
-            if (state.Record(messageId, mention, reaction, chat.UnreadMentionCount, chat.UnreadReactionCount))
-                _aggregator.Publish(new GhostLocalUnreadChanged(chatId));
-        }
-
-        public void GetGhostIndicatorCounts(Chat chat, out int mentions, out int reactions)
-        {
-            mentions = chat.UnreadMentionCount;
-            reactions = chat.UnreadReactionCount;
-            if (AppSettings.GhostMode && AppSettings.GhostBlockRead && !chat.ViewAsTopics
-                && _ghostIndicators.TryGetValue(chat.Id, out var state))
-                state.GetCounts(mentions, reactions, out mentions, out reactions);
-        }
-
         // In-progress exact-count bookkeeping; never used to change displayed counts yet.
         private readonly ConcurrentDictionary<long, GhostUnreadSnapshot> _ghostUnreadSnapshots = new();
-        // At most one native query per chat. The callback checks both the
-        // local revision and TDLib cursor/count before it installs a snapshot.
-        private readonly ConcurrentDictionary<long, byte> _ghostSnapshotRequests = new();
-
-        private void RequestGhostUnreadSnapshot(long chatId, GhostUnreadSnapshot snapshot)
-        {
-            if (!AppSettings.GhostMode || !AppSettings.GhostBlockRead || _connectionState is not ConnectionStateReady
-                || !_ghostSnapshotRequests.TryAdd(chatId, 0)) return;
-            _ = RequestGhostUnreadSnapshotAsync(chatId, snapshot);
-        }
-
-        private async Task RequestGhostUnreadSnapshotAsync(long chatId, GhostUnreadSnapshot snapshot)
-        {
-            var startRevision = snapshot.Revision;
-            try
-            {
-                var response = await SendAsync(new GetOption($"ghost_unread_snapshot_v1:{chatId}"));
-                if (response is OptionValueEmpty && AppSettings.GhostMode && AppSettings.GhostBlockRead
-                    && _connectionState is ConnectionStateReady && snapshot.Revision == startRevision)
-                {
-                    // Warm a bounded slice from the local message database only.
-                    // Fetching history is not a view/read operation; do not send ViewMessages here.
-                    await SendAsync(new GetChatHistory(chatId, 0, 0, 100, true));
-                    if (AppSettings.GhostMode && AppSettings.GhostBlockRead
-                        && _connectionState is ConnectionStateReady && snapshot.Revision == startRevision)
-                        response = await SendAsync(new GetOption($"ghost_unread_snapshot_v1:{chatId}"));
-                }
-                if (response is not OptionValueString option
-                    || !GhostNativeSnapshotCodec.TryParse(option.Value, out var native)
-                    || !AppSettings.GhostMode || !AppSettings.GhostBlockRead
-                    || _connectionState is not ConnectionStateReady
-                    || !_ghostUnreadSnapshots.TryGetValue(chatId, out var active) || active != snapshot
-                    || !TryGetChat(chatId, out var chat)) return;
-                bool installed;
-                lock (chat)
-                {
-                    installed = SupportsGhostBadgeBaseline(chat) && chat.LastMessage?.Id == native.LastMessageId
-                        && chat.LastReadInboxMessageId == native.ServerCursor && chat.UnreadCount == native.UnreadIds.Length
-                        && snapshot.TryReplaceUnread(startRevision, native.UnreadIds, true);
-                }
-                if (installed) _aggregator.Publish(new GhostLocalUnreadChanged(chatId));
-            }
-            catch (Exception error)
-            {
-                Debug.WriteLine($"Ghost snapshot query failed: {error.Message}");
-            }
-            finally
-            {
-                _ghostSnapshotRequests.TryRemove(chatId, out _);
-                // If an update invalidated this request, trigger a fresh UI pass.
-                // Do not retry malformed/unavailable responses indefinitely.
-                if (snapshot.Revision != startRevision && _ghostUnreadSnapshots.TryGetValue(chatId, out var current)
-                    && current == snapshot && AppSettings.GhostMode && AppSettings.GhostBlockRead)
-                    _aggregator.Publish(new GhostLocalUnreadChanged(chatId));
-            }
-        }
 
         private void InvalidateGhostUnread(long chatId)
         {
@@ -666,141 +527,25 @@ namespace Telegram.Services
 
         private string GhostViewedKey(long chatId) => $"{Options.MyId}:{chatId}";
 
-        // Store only individually seen IDs; never infer them from an old count.
-        // If the bounded record is truncated, omitted IDs remain unread locally.
-        private GhostUnreadSnapshot LoadGhostViewedSnapshot(long chatId)
-        {
-            if (_ghostUnreadSnapshots.TryGetValue(chatId, out var existing)) return existing;
-            if (Options.MyId == 0) return null;
-            var store = SettingsStore.Local.GetContainer("GhostViewedIdsV1");
-            if (!store.TryGet(GhostViewedKey(chatId), out string data)
-                || !GhostViewedIdsCodec.TryDecode(data, out var ids) || ids.Length == 0) return null;
-            var loaded = new GhostUnreadSnapshot();
-            loaded.MarkViewed(ids);
-            return _ghostUnreadSnapshots.GetOrAdd(chatId, loaded);
-        }
-
-        private void SaveGhostViewedSnapshot(long chatId, GhostUnreadSnapshot snapshot)
-        {
-            if (Options.MyId == 0 || !AppSettings.GhostMode || !AppSettings.GhostBlockRead) return;
-            var encoded = GhostViewedIdsCodec.Encode(snapshot.GetViewedIds());
-            SettingsStore.Local.GetContainer("GhostViewedIdsV1").SetValue(GhostViewedKey(chatId), encoded);
-        }
-
-        // One value stores all fields together, so an interrupted write cannot mix
-        // the cursor of one observation with the count of another.
-        private void SaveGhostBadgeBaseline(long chatId, long seenId, long cursor, int count)
-        {
-            if (Options.MyId == 0 || seenId <= 0 || count <= 0) return;
-            var value = $"{seenId}:{cursor}:{count}";
-            SettingsStore.Local.GetContainer("GhostBadgeBaselineV1").SetValue(GhostViewedKey(chatId), value);
-        }
-
-        private bool TryRestoreGhostBadgeBaseline(Chat chat, out (long ServerCursor, int ServerCount) baseline)
-        {
-            baseline = default;
-            if (_connectionState is not ConnectionStateReady || Options.MyId == 0
-                || chat.LastMessage == null || !SupportsGhostBadgeBaseline(chat)) return false;
-            var store = SettingsStore.Local.GetContainer("GhostBadgeBaselineV1");
-            if (!store.TryGet(GhostViewedKey(chat.Id), out string value)) return false;
-            var fields = value.Split(':');
-            if (fields.Length != 3 || !long.TryParse(fields[0], out var seenId)
-                || !long.TryParse(fields[1], out var cursor) || !int.TryParse(fields[2], out var count)
-                || seenId <= 0 || count <= 0 || chat.LastMessage.Id < seenId
-                || chat.LastReadInboxMessageId != cursor || chat.UnreadCount < count) return false;
-            // Do not pair a newly written baseline with a different persisted marker.
-            if (!SettingsStore.Local.GetContainer("GhostViewedLastMessage")
-                .TryGet(GhostViewedKey(chat.Id), out long marker) || marker != seenId) return false;
-            baseline = (cursor, count);
-            return true;
-        }
-
-        // A deleted message or a server-side read can invalidate the old marker.
-        // Clear the persisted copy too, otherwise it can silently recreate a stale baseline.
-        private void ForgetGhostViewedMarker(long chatId)
-        {
-            _ghostBadgeBaselines.TryRemove(chatId, out _);
-            _ghostViewedLastMessage.TryRemove(chatId, out _);
-            if (Options.MyId != 0)
-            {
-                SettingsStore.Local.GetContainer("GhostViewedLastMessage").Remove(GhostViewedKey(chatId));
-                SettingsStore.Local.GetContainer("GhostBadgeBaselineV1").Remove(GhostViewedKey(chatId));
-            }
-        }
-
-        // Only ordinary chat histories. Topic/forum counters need separate accounting.
-        private bool SupportsGhostBadgeBaseline(Chat chat)
-        {
-            if (chat.ViewAsTopics || chat.IsMarkedAsUnread) return false;
-            if (chat.Type is ChatTypePrivate) return !IsForum(chat);
-            if (chat.Type is ChatTypeBasicGroup) return true;
-            if (chat.Type is ChatTypeSupergroup)
-            {
-                return TryGetSupergroup(chat, out var group) && !group.IsForum;
-            }
-            return false;
-        }
-
         // UI-only refresh. Never changes the server's read status.
         public void RefreshGhostUnreadBadges()
         {
-            if (!AppSettings.GhostMode || !AppSettings.GhostBlockRead)
-            {
-                _ghostBadgeBaselines.Clear();
-                foreach (var snapshot in _ghostUnreadSnapshots.Values)
-                {
-                    lock (snapshot) snapshot.Reset();
-                }
-                if (Options.MyId != 0)
-                {
-                    var seenStore = SettingsStore.Local.GetContainer("GhostViewedIdsV1");
-                    var accountPrefix = $"{Options.MyId}:";
-                    foreach (var key in seenStore.Keys.Where(key => key.StartsWith(accountPrefix)).ToArray()) seenStore.Remove(key);
-                }
-                ClearGhostIndicators();
-                if (Options.MyId != 0)
-                {
-                    var store = SettingsStore.Local.GetContainer("GhostBadgeBaselineV1");
-                    var prefix = $"{Options.MyId}:";
-                    foreach (var key in store.Keys.Where(key => key.StartsWith(prefix)).ToArray()) store.Remove(key);
-                }
-            }
-            foreach (var chatId in _ghostViewedLastMessage.Keys.Concat(_ghostUnreadSnapshots.Keys).Distinct())
+            foreach (var chatId in _ghostViewedLastMessage.Keys)
             {
                 _aggregator.Publish(new GhostLocalUnreadChanged(chatId));
             }
         }
 
-        // Aggregate totals alone do not identify which chats they describe.
-        // Until we have an authoritative, synchronized membership snapshot, use TDLib.
-        public bool TryGetGhostFolderCounts(ChatList list, int serverTotal, int serverUnmuted, out int total, out int unmuted)
-        {
-            total = serverTotal;
-            unmuted = serverUnmuted;
-            return false;
-        }
-
-        public bool TryGetGhostMessageCounts(ChatList list, int serverTotal, int serverUnmuted, out int total, out int unmuted)
-        {
-            total = serverTotal;
-            unmuted = serverUnmuted;
-            return false;
-        }
-
-        // Never subtract an unverified baseline: return TDLib's original count
-        // while the read-only native snapshot is unavailable or invalidated.
+        // Until exact snapshots are available, retain the experimental last-visible badge behavior.
         public int GetGhostUnreadCount(Chat chat)
         {
-            if (AppSettings.GhostMode && AppSettings.GhostBlockRead && SupportsGhostBadgeBaseline(chat))
+            if (AppSettings.GhostMode && AppSettings.GhostBlockRead && !chat.ViewAsTopics && !chat.IsMarkedAsUnread
+                && _ghostUnreadSnapshots.TryGetValue(chat.Id, out var snapshot)
+                && snapshot.TryGetCount(chat.UnreadCount, out var localCount))
             {
-                var snapshot = LoadGhostViewedSnapshot(chat.Id);
-                if (snapshot != null)
-                {
-                    if (snapshot.TryGetCount(chat.UnreadCount, out var count)) return count;
-                    RequestGhostUnreadSnapshot(chat.Id, snapshot);
-                }
+                return localCount;
             }
-            return chat.UnreadCount;
+            return GhostLocallyViewedLastMessage(chat) ? 0 : chat.UnreadCount;
         }
 
         public bool GhostLocallyViewedLastMessage(Chat chat)
@@ -815,49 +560,18 @@ namespace Telegram.Services
             {
                 var store = SettingsStore.Local.GetContainer("GhostViewedLastMessage");
                 if (!store.TryGet(GhostViewedKey(chat.Id), out id)) return false;
-                if (_ghostViewedLastMessage.TryAdd(chat.Id, id))
-                {
-                    // A persisted marker can affect folder badges after startup.
-                    _aggregator.Publish(new GhostLocalUnreadChanged(chat.Id));
-                }
-                else if (!_ghostViewedLastMessage.TryGetValue(chat.Id, out id))
-                {
-                    return false;
-                }
+                _ghostViewedLastMessage[chat.Id] = id;
             }
-            var isLastViewed = id == chat.LastMessage.Id;
-            // Re-establish a session-only baseline after restart/reconnect only if
-            // the latest message still matches the persisted local viewed marker.
-            // If newer content arrived while away, retain TDLib's original count.
-            if (isLastViewed && _connectionState is ConnectionStateReady
-                && SupportsGhostBadgeBaseline(chat) && chat.UnreadCount > 0)
-            {
-                _ghostBadgeBaselines.TryAdd(chat.Id, (chat.LastReadInboxMessageId, chat.UnreadCount));
-            }
-            return isLastViewed;
+            return id == chat.LastMessage.Id;
         }
 
         public void ViewMessages(long chatId, MessageTopic topicId, Vector<long> messageIds, MessageSource source, bool forceRead)
         {
             if (AppSettings.GhostMode && AppSettings.GhostBlockRead)
             {
-                // Do not advance ForumTopicService's authoritative local cursor here.
-                // It cannot currently be restored reliably when ghost mode is disabled.
-                // Topic badges remain server-based until a separate display-only model exists.
-                if (!forceRead && topicId == null && source is MessageSourceChatHistory && messageIds != null
-                    && TryGetChat(chatId, out var observedChat) && SupportsGhostBadgeBaseline(observedChat))
+                if (!forceRead && topicId == null && source is MessageSourceChatHistory && messageIds != null)
                 {
-                    var snapshot = LoadGhostViewedSnapshot(chatId)
-                        ?? _ghostUnreadSnapshots.GetOrAdd(chatId, _ => new GhostUnreadSnapshot());
-                    bool changed;
-                    lock (snapshot)
-                    {
-                        changed = AppSettings.GhostMode && AppSettings.GhostBlockRead && snapshot.MarkViewed(messageIds);
-                        if (changed) SaveGhostViewedSnapshot(chatId, snapshot);
-                    }
-                    if (changed) _aggregator.Publish(new GhostLocalUnreadChanged(chatId));
-                    if (!snapshot.TryGetCount(observedChat.UnreadCount, out _))
-                        RequestGhostUnreadSnapshot(chatId, snapshot);
+                    _ghostUnreadSnapshots.GetOrAdd(chatId, _ => new GhostUnreadSnapshot()).MarkViewed(messageIds);
                 }
                 if (!forceRead && topicId == null && source is MessageSourceChatHistory && messageIds != null
                     && TryGetChat(chatId, out var chat) && !chat.ViewAsTopics && chat.LastMessage != null
@@ -867,23 +581,9 @@ namespace Telegram.Services
                     if (!_ghostViewedLastMessage.TryGetValue(chatId, out var previous) || previous != id)
                     {
                         _ghostViewedLastMessage[chatId] = id;
-                        _ghostBadgeBaselines.TryRemove(chatId, out _);
-                        if (Options.MyId != 0)
-                        {
-                            SettingsStore.Local.GetContainer("GhostBadgeBaselineV1").Remove(GhostViewedKey(chatId));
-                        }
-                        if (_connectionState is ConnectionStateReady
-                            && SupportsGhostBadgeBaseline(chat) && chat.UnreadCount > 0)
-                        {
-                            _ghostBadgeBaselines[chatId] = (chat.LastReadInboxMessageId, chat.UnreadCount);
-                        }
                         if (Options.MyId != 0)
                         {
                             SettingsStore.Local.GetContainer("GhostViewedLastMessage").SetValue(GhostViewedKey(chatId), id);
-                            if (_ghostBadgeBaselines.TryGetValue(chatId, out var savedBaseline))
-                            {
-                                SaveGhostBadgeBaseline(chatId, id, savedBaseline.ServerCursor, savedBaseline.ServerCount);
-                            }
                         }
                         _aggregator.Publish(new GhostLocalUnreadChanged(chatId));
                     }
@@ -1308,8 +1008,6 @@ namespace Telegram.Services
         private void Clear()
         {
             _ghostViewedLastMessage.Clear();
-            _ghostIndicators.Clear();
-            _ghostBadgeBaselines.Clear();
             _ghostUnreadSnapshots.Clear();
             _localTicksAtSync = 0;
             _serverTimeAtSync = 0;
@@ -4137,14 +3835,12 @@ namespace Telegram.Services
 
                 case UpdateChatLastMessage updateChatLastMessage:
                     {
-                        InvalidateGhostUnread(updateChatLastMessage.ChatId);
                         if (_chats.TryGetValue(updateChatLastMessage.ChatId, out Chat value))
                         {
                             lock (value)
                             {
                                 UpdateChatLastMessage(value, updateChatLastMessage.LastMessage);
                                 SetChatPositions(value, updateChatLastMessage.Positions, true);
-                                InvalidateGhostUnread(updateChatLastMessage.ChatId);
                             }
                         }
 
@@ -4557,28 +4253,10 @@ namespace Telegram.Services
                 case UpdateChatReadInbox updateChatReadInbox:
                     {
                         InvalidateGhostUnread(updateChatReadInbox.ChatId);
-                        if (_chats.TryGetValue(updateChatReadInbox.ChatId, out Chat previousChat)
-                            && updateChatReadInbox.LastReadInboxMessageId != previousChat.LastReadInboxMessageId)
-                        {
-                            ForgetGhostViewedMarker(updateChatReadInbox.ChatId);
-                        }
-                        else if (_ghostBadgeBaselines.TryGetValue(updateChatReadInbox.ChatId, out var baseline)
-                            && updateChatReadInbox.UnreadCount < baseline.ServerCount)
-                        {
-                            ForgetGhostViewedMarker(updateChatReadInbox.ChatId);
-                        }
                         if (_chats.TryGetValue(updateChatReadInbox.ChatId, out Chat value))
                         {
-                            lock (value)
-                            {
-                                value.UnreadCount = updateChatReadInbox.UnreadCount;
-                                value.LastReadInboxMessageId = updateChatReadInbox.LastReadInboxMessageId;
-                                InvalidateGhostUnread(updateChatReadInbox.ChatId);
-                            }
-                        }
-                        if (_ghostViewedLastMessage.ContainsKey(updateChatReadInbox.ChatId))
-                        {
-                            _aggregator.Publish(new GhostLocalUnreadChanged(updateChatReadInbox.ChatId));
+                            value.UnreadCount = updateChatReadInbox.UnreadCount;
+                            value.LastReadInboxMessageId = updateChatReadInbox.LastReadInboxMessageId;
                         }
 
                         break;
@@ -4651,7 +4329,6 @@ namespace Telegram.Services
                     {
                         if (_chats.TryGetValue(updateChatUnreadMentionCount.ChatId, out Chat value))
                         {
-                            if (value.UnreadMentionCount != updateChatUnreadMentionCount.UnreadMentionCount) ResetGhostIndicators(updateChatUnreadMentionCount.ChatId, true, false);
                             value.UnreadMentionCount = updateChatUnreadMentionCount.UnreadMentionCount;
                         }
 
@@ -4662,7 +4339,6 @@ namespace Telegram.Services
                     {
                         if (_chats.TryGetValue(updateChatUnreadReactionCount.ChatId, out Chat value))
                         {
-                            if (value.UnreadReactionCount != updateChatUnreadReactionCount.UnreadReactionCount) ResetGhostIndicators(updateChatUnreadReactionCount.ChatId, false, true);
                             value.UnreadReactionCount = updateChatUnreadReactionCount.UnreadReactionCount;
                         }
 
@@ -4730,11 +4406,8 @@ namespace Telegram.Services
                     }
 
                 case UpdateConnectionState updateConnectionState:
-                    ClearGhostIndicators();
-                    _ghostBadgeBaselines.Clear();
                     foreach (var snapshot in _ghostUnreadSnapshots.Values) snapshot.Invalidate();
                     _connectionState = updateConnectionState.State;
-                    RefreshGhostUnreadBadges();
                     break;
                 case UpdateDefaultReactionType updateDefaultReactionType:
                     _defaultReaction = updateDefaultReactionType.ReactionType;
@@ -4789,7 +4462,6 @@ namespace Telegram.Services
                     break;
                 case UpdateMessageMentionRead updateMessageMentionRead:
                     {
-                        ResetGhostIndicators(updateMessageMentionRead.ChatId, true, false);
                         if (_chats.TryGetValue(updateMessageMentionRead.ChatId, out Chat value))
                         {
                             value.UnreadMentionCount = updateMessageMentionRead.UnreadMentionCount;
@@ -4801,7 +4473,6 @@ namespace Telegram.Services
 
                 case UpdateMessageUnreadReactions updateMessageUnreadReactions:
                     {
-                        ResetGhostIndicators(updateMessageUnreadReactions.ChatId, false, true);
                         if (_chats.TryGetValue(updateMessageUnreadReactions.ChatId, out Chat value))
                         {
                             value.UnreadReactionCount = updateMessageUnreadReactions.UnreadReactionCount;
@@ -5120,18 +4791,9 @@ namespace Telegram.Services
                     UpdateForumTopic(updateNewMessage.Message.ChatId, false, manager => manager.UpdateNewMessage(updateNewMessage.Message));
                     break;
                 case UpdateDeleteMessages updateDeleteMessages:
-                    // Evicting cached messages does not change the server unread
-                    // set. Keep a verified snapshot rather than showing old counts.
-                    if (!updateDeleteMessages.FromCache)
-                    {
-                        ForgetGhostViewedMarker(updateDeleteMessages.ChatId);
-                        ResetGhostIndicators(updateDeleteMessages.ChatId, true, true);
-                    }
-                    if (_ghostUnreadSnapshots.TryGetValue(updateDeleteMessages.ChatId, out var deleteSnapshot))
-                        deleteSnapshot.OnMessagesDeleted(updateDeleteMessages.FromCache);
+                    InvalidateGhostUnread(updateDeleteMessages.ChatId);
                     UpdateChatLastMessage(updateDeleteMessages);
                     UpdateForumTopic(updateDeleteMessages.ChatId, false, manager => manager.UpdateDeleteMessages(updateDeleteMessages.MessageIds, updateDeleteMessages.IsPermanent, updateDeleteMessages.FromCache));
-                    _aggregator.Publish(new GhostLocalUnreadChanged(updateDeleteMessages.ChatId));
                     break;
                 case UpdateMessageSendSucceeded updateMessageSendSucceeded:
                     UpdateChatLastMessage(updateMessageSendSucceeded);
