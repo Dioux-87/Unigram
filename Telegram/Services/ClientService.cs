@@ -618,6 +618,16 @@ namespace Telegram.Services
             try
             {
                 var response = await SendAsync(new GetOption($"ghost_unread_snapshot_v1:{chatId}"));
+                if (response is OptionValueEmpty && AppSettings.GhostMode && AppSettings.GhostBlockRead
+                    && _connectionState is ConnectionStateReady && snapshot.Revision == startRevision)
+                {
+                    // Warm a bounded slice from the local message database only.
+                    // Fetching history is not a view/read operation; do not send ViewMessages here.
+                    await SendAsync(new GetChatHistory(chatId, 0, 0, 100, true));
+                    if (AppSettings.GhostMode && AppSettings.GhostBlockRead
+                        && _connectionState is ConnectionStateReady && snapshot.Revision == startRevision)
+                        response = await SendAsync(new GetOption($"ghost_unread_snapshot_v1:{chatId}"));
+                }
                 if (response is not OptionValueString option
                     || !GhostNativeSnapshotCodec.TryParse(option.Value, out var native)
                     || !AppSettings.GhostMode || !AppSettings.GhostBlockRead
