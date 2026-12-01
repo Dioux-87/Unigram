@@ -1780,7 +1780,8 @@ namespace Telegram.ViewModels
                                     firstVisibleItem = current;
                                 }
 
-                                if ((target == null || target.IsOutgoing) && !current.IsOutgoing)
+                                if ((target == null || target.IsOutgoing) && !current.IsOutgoing
+                                    && (details.TopicId != null || !ClientService.IsGhostMessageViewed(chat, current.Id)))
                                 {
                                     target = current;
                                     index = i;

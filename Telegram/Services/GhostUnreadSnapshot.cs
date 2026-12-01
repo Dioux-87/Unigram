@@ -99,6 +99,11 @@ namespace Telegram.Services
             }
         }
 
+        public bool HasViewed(long id)
+        {
+            lock (_gate) return id > 0 && _seen.Contains(id);
+        }
+
         public long[] GetViewedIds()
         {
             lock (_gate)

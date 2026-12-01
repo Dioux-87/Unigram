@@ -86,6 +86,7 @@ namespace Telegram.Services
         void ViewMessages(long chatId, MessageTopic topicId, Vector<long> messageIds, MessageSource source, bool forceRead);
         bool GhostLocallyViewedLastMessage(Chat chat);
         int GetGhostUnreadCount(Chat chat);
+        bool IsGhostMessageViewed(Chat chat, long messageId);
         void RecordGhostViewedIndicators(long chatId, long messageId, bool mention, bool reaction);
         void GetGhostIndicatorCounts(Chat chat, out int mentions, out int reactions);
         bool TryGetGhostFolderCounts(ChatList list, int serverTotal, int serverUnmuted, out int total, out int unmuted);
@@ -618,15 +619,24 @@ namespace Telegram.Services
             try
             {
                 var response = await SendAsync(new GetOption($"ghost_unread_snapshot_v1:{chatId}"));
-                if (response is OptionValueEmpty && AppSettings.GhostMode && AppSettings.GhostBlockRead
-                    && _connectionState is ConnectionStateReady && snapshot.Revision == startRevision)
+                // TDLib can return only the newest cached message on the first local
+                // history request. Page from its oldest ID, never request network history,
+                // and retry the authoritative snapshot after each bounded page.
+                long olderThan = 0;
+                for (var page = 0; page < 5 && response is OptionValueEmpty
+                    && AppSettings.GhostMode && AppSettings.GhostBlockRead
+                    && _connectionState is ConnectionStateReady && snapshot.Revision == startRevision; page++)
                 {
-                    // Warm a bounded slice from the local message database only.
-                    // Fetching history is not a view/read operation; do not send ViewMessages here.
-                    await SendAsync(new GetChatHistory(chatId, 0, 0, 100, true));
-                    if (AppSettings.GhostMode && AppSettings.GhostBlockRead
-                        && _connectionState is ConnectionStateReady && snapshot.Revision == startRevision)
-                        response = await SendAsync(new GetOption($"ghost_unread_snapshot_v1:{chatId}"));
+                    var history = await SendAsync(new GetChatHistory(chatId, olderThan, 0, 100, true));
+                    if (history is not Messages messages || messages.MessagesValue.Count == 0) break;
+                    long oldest = long.MaxValue;
+                    foreach (var message in messages.MessagesValue)
+                        if (message.Id > 0 && message.Id < oldest) oldest = message.Id;
+                    if (oldest == long.MaxValue || (olderThan != 0 && oldest >= olderThan)) break;
+                    olderThan = oldest;
+                    if (!AppSettings.GhostMode || !AppSettings.GhostBlockRead
+                        || _connectionState is not ConnectionStateReady || snapshot.Revision != startRevision) break;
+                    response = await SendAsync(new GetOption($"ghost_unread_snapshot_v1:{chatId}"));
                 }
                 if (response is not OptionValueString option
                     || !GhostNativeSnapshotCodec.TryParse(option.Value, out var native)
@@ -801,6 +811,14 @@ namespace Telegram.Services
                 }
             }
             return chat.UnreadCount;
+        }
+
+        // Display-only: an individually observed ID is not a server read cursor.
+        public bool IsGhostMessageViewed(Chat chat, long messageId)
+        {
+            if (chat == null || messageId <= 0 || !AppSettings.GhostMode || !AppSettings.GhostBlockRead
+                || !SupportsGhostBadgeBaseline(chat)) return false;
+            return LoadGhostViewedSnapshot(chat.Id)?.HasViewed(messageId) == true;
         }
 
         public bool GhostLocallyViewedLastMessage(Chat chat)
