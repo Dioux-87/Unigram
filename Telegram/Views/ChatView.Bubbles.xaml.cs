@@ -591,6 +591,10 @@ namespace Telegram.Views
                     ViewModel.PollVotes.SetLastViewedMessage(message.Id);
                 }
 
+                // Ask before recording this pass, so a new reaction can animate once.
+                var ghostReactionAlreadyViewed = ViewModel.TopicId == null && message.Content is not MessageAlbum
+                    && ViewModel.ClientService.GhostReactionAlreadyViewed(message.ChatId, message.Id);
+
                 // Display-only observations: do not send reads or mutate message state.
                 // Albums and topics need separate bookkeeping and are intentionally excluded.
                 if (tracked && ViewModel.TopicId == null && message.Content is not MessageAlbum)
@@ -604,7 +608,7 @@ namespace Telegram.Views
                     ViewModel.Mentions.SetLastViewedMessage(message.Id);
                 }
 
-                if (message.UnreadReactions?.Count > 0)
+                if (message.UnreadReactions?.Count > 0 && !ghostReactionAlreadyViewed)
                 {
                     if (tracked)
                     {

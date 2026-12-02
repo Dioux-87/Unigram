@@ -88,6 +88,7 @@ namespace Telegram.Services
         int GetGhostUnreadCount(Chat chat);
         bool IsGhostMessageViewed(Chat chat, long messageId);
         void RecordGhostViewedIndicators(long chatId, long messageId, bool mention, bool reaction);
+        bool GhostReactionAlreadyViewed(long chatId, long messageId);
         void GetGhostIndicatorCounts(Chat chat, out int mentions, out int reactions);
         bool TryGetGhostFolderCounts(ChatList list, int serverTotal, int serverUnmuted, out int total, out int unmuted);
         bool TryGetGhostMessageCounts(ChatList list, int serverTotal, int serverUnmuted, out int total, out int unmuted);
@@ -560,6 +561,10 @@ namespace Telegram.Services
                     reactions = serverReactions > 0 && serverReactions == _reactionServerCount && _reactions.Count == serverReactions ? 0 : serverReactions;
                 }
             }
+            public bool ReactionViewed(long messageId, int serverCount)
+            {
+                lock (_gate) return serverCount > 0 && serverCount == _reactionServerCount && _reactions.Contains(messageId);
+            }
             public void ResetMentions() { lock (_gate) { _mentions.Clear(); _mentionServerCount = -1; } }
             public void ResetReactions() { lock (_gate) { _reactions.Clear(); _reactionServerCount = -1; } }
         }
@@ -589,6 +594,14 @@ namespace Telegram.Services
             var state = _ghostIndicators.GetOrAdd(chatId, _ => new GhostIndicatorState());
             if (state.Record(messageId, mention, reaction, chat.UnreadMentionCount, chat.UnreadReactionCount))
                 _aggregator.Publish(new GhostLocalUnreadChanged(chatId));
+        }
+
+        public bool GhostReactionAlreadyViewed(long chatId, long messageId)
+        {
+            return AppSettings.GhostMode && AppSettings.GhostBlockRead && messageId > 0
+                && TryGetChat(chatId, out var chat) && !chat.ViewAsTopics && SupportsGhostBadgeBaseline(chat)
+                && _ghostIndicators.TryGetValue(chatId, out var state)
+                && state.ReactionViewed(messageId, chat.UnreadReactionCount);
         }
 
         public void GetGhostIndicatorCounts(Chat chat, out int mentions, out int reactions)

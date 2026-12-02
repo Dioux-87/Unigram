@@ -2740,8 +2740,20 @@ namespace Telegram.ViewModels
                         // the user has already been past. Nothing will make it valid again.
                         Settings.Chats.Clear(chat.Id, details.TopicId);
 
-                        Logger.Info(string.Format("{0} - Loading messages from LastReadInboxMessageId: {1}", chat.Id, chat.LastReadInboxMessageId));
-                        LoadMessageSliceAsync(null, details.LastReadInboxMessageId, VerticalAlignment.Top);
+                        // Only use the end as a fallback when the last message was
+                        // observed locally and no unread messages remain. An actual
+                        // saved scroll position is respected by the branch above.
+                        if (details.TopicId == null && chat.LastMessage != null
+                            && ClientService.IsGhostMessageViewed(chat, chat.LastMessage.Id)
+                            && ClientService.GetGhostUnreadCount(chat) == 0)
+                        {
+                            LoadMessageSliceAsync(null, details.LastMessageId, VerticalAlignment.Bottom);
+                        }
+                        else
+                        {
+                            Logger.Info(string.Format("{0} - Loading messages from LastReadInboxMessageId: {1}", chat.Id, chat.LastReadInboxMessageId));
+                            LoadMessageSliceAsync(null, details.LastReadInboxMessageId, VerticalAlignment.Top);
+                        }
                     }
                 }
             }
