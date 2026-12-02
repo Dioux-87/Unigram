@@ -170,20 +170,8 @@ namespace Telegram.ViewModels
             }
         }
 
-        // TEMPORARY DIAGNOSTIC: report the first incoming typing event in this view.
-        private bool _typingDiagnosticReported;
         public void Handle(UpdateChatAction update)
         {
-            if (update.ChatId == _chat?.Id && update.Action is ChatActionTyping && !_typingDiagnosticReported)
-            {
-                _typingDiagnosticReported = true;
-                var sameTopic = update.TopicId.AreTheSame(TopicId);
-                BeginOnUIThread(() =>
-                {
-                    if (_chat?.Id == update.ChatId)
-                        ShowToast("Diagnosi digitazione: evento ricevuto, topic " + (sameTopic ? "corrispondente" : "diverso"), ToastPopupIcon.VideoConversion);
-                });
-            }
             if (update.ChatId == _chat?.Id && update.TopicId.AreTheSame(TopicId) && Type is DialogType.History or DialogType.Thread)
             {
                 BeginOnUIThread(() => Delegate?.UpdateChatActions(_chat, ClientService.GetChatActions(update.ChatId)));

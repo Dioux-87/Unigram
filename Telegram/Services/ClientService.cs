@@ -1589,6 +1589,28 @@ namespace Telegram.Services
             });
         }
 
+        // Coalesce follow-up requests after a burst of successful sends.
+        // The first request is immediate; the second addresses a server-side
+        // online update that may arrive later. Neither promises invisibility.
+        private long _ghostOfflineSendGeneration;
+
+        private void RefreshGhostOfflineAfterSend()
+        {
+            if (!AppSettings.GhostMode || !AppSettings.GhostBlockOnline) return;
+            var generation = Interlocked.Increment(ref _ghostOfflineSendGeneration);
+            RefreshGhostOffline();
+            _ = RefreshGhostOfflineAfterSendAsync(generation);
+        }
+
+        private async Task RefreshGhostOfflineAfterSendAsync(long generation)
+        {
+            await Task.Delay(3000);
+            if (Interlocked.Read(ref _ghostOfflineSendGeneration) != generation
+                || !AppSettings.GhostMode || !AppSettings.GhostBlockOnline
+                || _authorizationState is not AuthorizationStateReady) return;
+            RefreshGhostOffline();
+        }
+
         public void Send(Function function, Action<Object> handler = null)
         {
             if (SuppressForGhostMode(function))
@@ -5170,6 +5192,8 @@ namespace Telegram.Services
                     _aggregator.Publish(new GhostLocalUnreadChanged(updateDeleteMessages.ChatId));
                     break;
                 case UpdateMessageSendSucceeded updateMessageSendSucceeded:
+                    // Best-effort reassertion, only if the user enabled Ghost offline.
+                    RefreshGhostOfflineAfterSend();
                     UpdateChatLastMessage(updateMessageSendSucceeded);
                     UpdateForumTopic(updateMessageSendSucceeded.Message.ChatId, false, manager => manager.UpdateMessageSendSucceeded(updateMessageSendSucceeded.Message, updateMessageSendSucceeded.OldMessageId));
                     break;
