@@ -1547,7 +1547,12 @@ namespace Telegram.Services
                 return false;
             }
 
-            return (AppSettings.GhostBlockRead && (function is ViewMessages || function is OpenMessageContent))
+            // Explicit read-all actions also change state on Telegram. Suppress them
+            // while blocking reads, just like normal views; this is not a local read.
+            return (AppSettings.GhostBlockRead && (function is ViewMessages || function is OpenMessageContent
+                    || function is ReadAllChatMentions || function is ReadAllChatReactions
+                    || function is ReadAllForumTopicMentions || function is ReadAllForumTopicReactions
+                    || function is ReadAllDirectMessagesChatTopicReactions))
                 || (AppSettings.GhostBlockTyping && function is SendChatAction)
                 || (AppSettings.GhostBlockStories && function is OpenStory);
         }

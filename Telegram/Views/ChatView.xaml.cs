@@ -6752,6 +6752,8 @@ namespace Telegram.Views
 
         public void UpdateChatUnreadMentionCount(Chat chat, int count)
         {
+            if (chat != null && ViewModel.Type == DialogType.History && ViewModel.TopicId == null)
+                ViewModel.ClientService.GetGhostIndicatorCounts(chat, out count, out _);
             if ((ViewModel.Type == DialogType.History || ViewModel.ForumTopic != null) && count > 0)
             {
                 Arrows.UnreadMentionCount = count;
@@ -6764,6 +6766,8 @@ namespace Telegram.Views
 
         public void UpdateChatUnreadReactionCount(Chat chat, int count)
         {
+            if (chat != null && ViewModel.Type == DialogType.History && ViewModel.TopicId == null)
+                ViewModel.ClientService.GetGhostIndicatorCounts(chat, out _, out count);
             if ((ViewModel.Type == DialogType.History || ViewModel.ForumTopic != null) && count > 0)
             {
                 Arrows.UnreadReactionsCount = count;

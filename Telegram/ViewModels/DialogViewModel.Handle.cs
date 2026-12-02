@@ -659,7 +659,17 @@ namespace Telegram.ViewModels
         {
             if (update.ChatId == _chat?.Id && Type == DialogType.History && !IsDirectMessagesGroup)
             {
-                BeginOnUIThread(() => RaisePropertyChanged(nameof(UnreadCount)));
+                BeginOnUIThread(() =>
+                {
+                    if (_chat?.Id != update.ChatId) return;
+                    RaisePropertyChanged(nameof(UnreadCount));
+                    if (TopicId == null)
+                    {
+                        ClientService.GetGhostIndicatorCounts(_chat, out var mentions, out var reactions);
+                        Delegate?.UpdateChatUnreadMentionCount(_chat, mentions);
+                        Delegate?.UpdateChatUnreadReactionCount(_chat, reactions);
+                    }
+                });
             }
         }
 
