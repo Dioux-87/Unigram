@@ -2764,7 +2764,17 @@ namespace Telegram.ViewModels
                 ClientService.Send(new ToggleChatIsMarkedAsUnread(chat.Id, false));
             }
 
-            ClientService.Send(new OpenChat(chat.Id));
+            _typingDiagnosticReported = false;
+            // TEMPORARY DIAGNOSTIC: show whether TDLib accepted the open request.
+            ClientService.Send(new OpenChat(chat.Id), result =>
+            {
+                BeginOnUIThread(() =>
+                {
+                    if (_chat?.Id != chat.Id) return;
+                    var status = result is Error error ? "errore " + error.Code : result is Ok ? "OK" : "risposta inattesa";
+                    ShowToast("Diagnosi apertura chat: " + status, ToastPopupIcon.VideoConversion);
+                });
+            });
             ClientService.AddRecentlyOpenedChat(chat.Id);
 
             Delegate?.UpdateChat(chat);
