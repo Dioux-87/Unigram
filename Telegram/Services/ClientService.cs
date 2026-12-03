@@ -1232,7 +1232,7 @@ namespace Telegram.Services
 
         // These option names must match the TDLib patch. TDLib only accepts custom option
         // names with an 'x'/'X' prefix (see OptionManager::set_option).
-        private void ApplyGhostOptions()
+        public void ApplyGhostOptions()
         {
             SetOption("x_ghost_hide_read_receipts", AppSettings.GhostMode && AppSettings.GhostBlockRead);
             SetOption("x_ghost_hide_typing", AppSettings.GhostMode && AppSettings.GhostBlockTyping);
