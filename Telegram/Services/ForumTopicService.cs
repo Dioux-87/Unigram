@@ -344,7 +344,10 @@ namespace Telegram.Services
         {
             var tsc = new TaskCompletionSource<Object>();
             // TODO: filter by icon (icon_custom_emoji_id) and by open/closed state.
-            var request = new GetForumTopics(_chatId, string.Empty, 0, false, false, _nextOffsetDate, _nextOffsetMessageId, _nextOffsetForumTopicId, count);
+            var requestedDate = _nextOffsetDate;
+            var requestedMessageId = _nextOffsetMessageId;
+            var requestedTopicId = _nextOffsetForumTopicId;
+            var request = new GetForumTopics(_chatId, string.Empty, 0, false, false, requestedDate, requestedMessageId, requestedTopicId, count);
 
             _clientService.Send(request, response =>
             {
@@ -424,9 +427,22 @@ namespace Telegram.Services
 
                         _aggregator.Publish(new UpdateChatUnreadTopicCount(_chatId, UnreadCount));
 
-                        result = forumTopics.Topics.Count > 0 && ItemCount < forumTopics.TotalCount + 1
-                            ? new Ok()
-                            : new Error(404, string.Empty);
+                        // TotalCount is approximate. A non-empty page must not be
+                        // treated as the final page merely because that estimate
+                        // was reached. A stuck cursor is an error, not exhaustion.
+                        if (forumTopics.Topics.Count == 0)
+                        {
+                            result = new Error(404, string.Empty);
+                        }
+                        else if ((_nextOffsetDate == requestedDate && _nextOffsetMessageId == requestedMessageId
+                            && _nextOffsetForumTopicId == requestedTopicId) || _nextOffsetForumTopicId == 0)
+                        {
+                            result = new Error(500, "Forum pagination cursor did not advance");
+                        }
+                        else
+                        {
+                            result = new Ok();
+                        }
                     }
                     else
                     {
