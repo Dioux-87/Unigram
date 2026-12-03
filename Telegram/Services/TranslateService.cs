@@ -45,6 +45,14 @@ namespace Telegram.Services
                 .Subscribe<UpdateDeleteMessages>(Handle);
         }
 
+        /// <summary>
+        /// Ghost fork: "Traduci intera chat" senza Premium.
+        /// Se l'utente ha attivato la traduzione automatica delle chat, la traduzione
+        /// avviene localmente su ogni messaggio ricevuto, senza dipendere da
+        /// premium account e senza cambiare lo stato di lettura della chat.
+        /// </summary>
+        public bool GhostAutoTranslateEnabled => Settings.Translate.Chats;
+
         private void Handle(UpdateMessageContent update)
         {
             if (_translations.TryRemove(new TranslatedKey(update.ChatId, update.MessageId), out _))
@@ -130,9 +138,10 @@ namespace Telegram.Services
 
         public bool CanTranslate(string language, bool entireChat)
         {
-            var allowed = entireChat
-                ? ClientService.TranslateMessages
-                : ClientService.TranslateChats;
+            // Ghost fork: la traduzione dell'intera chat non richiede Premium.
+            // I gate originali restano attivi solo per la traduzione manuale.
+            var allowed = (entireChat && GhostAutoTranslateEnabled)
+                || (entireChat ? ClientService.TranslateMessages : ClientService.TranslateChats);
 
             if (string.IsNullOrEmpty(language) || !allowed)
             {
