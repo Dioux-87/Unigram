@@ -87,6 +87,7 @@ namespace Telegram.Services
         bool GhostLocallyViewedLastMessage(Chat chat);
         int GetGhostUnreadCount(Chat chat);
         void RefreshGhostUnreadBadges();
+        void ApplyGhostOptions();
 
         Task<Object> GetStarTransactionsAsync(MessageSender ownerId, string subscriptionId, TransactionDirection direction, string offset, int limit);
 
@@ -569,10 +570,9 @@ namespace Telegram.Services
         {
             if (AppSettings.GhostMode && AppSettings.GhostBlockRead)
             {
-                if (!forceRead && topicId == null && source is MessageSourceChatHistory && messageIds != null)
-                {
-                    _ghostUnreadSnapshots.GetOrAdd(chatId, _ => new GhostUnreadSnapshot()).MarkViewed(messageIds);
-                }
+                // Only the local last-viewed marker is updated here. The request itself is
+                // always forwarded: TDLib must commit the local read state and drop only
+                // the receipt, otherwise counters and badges fall back to the server value.
                 if (!forceRead && topicId == null && source is MessageSourceChatHistory && messageIds != null
                     && TryGetChat(chatId, out var chat) && !chat.ViewAsTopics && chat.LastMessage != null
                     && !chat.LastMessage.IsOutgoing && messageIds.Contains(chat.LastMessage.Id))
@@ -588,7 +588,6 @@ namespace Telegram.Services
                         _aggregator.Publish(new GhostLocalUnreadChanged(chatId));
                     }
                 }
-                return;
             }
 
             Send(new ViewMessages(chatId, messageIds, source, forceRead));
@@ -681,6 +680,8 @@ namespace Telegram.Services
                 //_client.Send(new SetOption("online", new OptionValueBoolean(online)));
                 _client.Send(new SetOption("online", new OptionValueBoolean(false)));
                 _client.Send(new SetOption("use_pfs", new OptionValueBoolean(true)));
+                // Must be set before the first chat is opened, not when the settings page is visited.
+                ApplyGhostOptions();
                 _client.Send(new SetOption("notification_group_count_max", new OptionValueInteger(25)));
                 _client.Send(new SetOption("storage_max_time_from_last_access", new OptionValueInteger(AppSettings.Diagnostics.StorageMaxTimeFromLastAccess)));
                 _client.Send(new SetTdlibParameters(
@@ -1219,17 +1220,27 @@ namespace Telegram.Services
             }
         }
 
-        // Best-effort filter for requests sent through this service, not a server-side guarantee.
+        // Reads are no longer suppressed here. Dropping ViewMessages froze the local state,
+        // so unread counters, folders and forum topics kept coming back from the server:
+        // that is what broke notifications in groups, topics and folders. The policy now
+        // lives in TDLib (Libraries/tdjson/ghost-read-receipts.patch), which keeps the local
+        // read state and drops only the request to Telegram.
         private static bool SuppressForGhostMode(Function function)
         {
-            if (!AppSettings.GhostMode)
-            {
-                return false;
-            }
+            return false;
+        }
 
-            return (AppSettings.GhostBlockRead && (function is ViewMessages || function is OpenMessageContent))
-                || (AppSettings.GhostBlockTyping && function is SendChatAction)
-                || (AppSettings.GhostBlockStories && function is OpenStory);
+        // These option names must match the TDLib patch. TDLib only accepts custom option
+        // names with an 'x'/'X' prefix (see OptionManager::set_option).
+        private void ApplyGhostOptions()
+        {
+            SetOption("x_ghost_hide_read_receipts", AppSettings.GhostMode && AppSettings.GhostBlockRead);
+            SetOption("x_ghost_hide_typing", AppSettings.GhostMode && AppSettings.GhostBlockTyping);
+        }
+
+        private void SetOption(string name, bool value)
+        {
+            _client.Send(new SetOption(name, new OptionValueBoolean(value)));
         }
 
         // Requires Libraries/tdjson/ghost-offline.patch in the TDLib build.

@@ -59,6 +59,8 @@ namespace Telegram.ViewModels.Settings
             {
                 AppSettings.GhostMode = value;
                 ClientService.RefreshGhostUnreadBadges();
+                // The read/typing policy lives in TDLib, so the switch has to reach it too.
+                ClientService.ApplyGhostOptions();
                 if (value && AppSettings.GhostBlockOnline)
                 {
                     ClientService.RefreshGhostOffline();
@@ -74,6 +76,7 @@ namespace Telegram.ViewModels.Settings
             {
                 AppSettings.GhostBlockRead = value;
                 ClientService.RefreshGhostUnreadBadges();
+                ClientService.ApplyGhostOptions();
                 RaisePropertyChanged();
             }
         }
@@ -84,6 +87,7 @@ namespace Telegram.ViewModels.Settings
             set
             {
                 AppSettings.GhostBlockTyping = value;
+                ClientService.ApplyGhostOptions();
                 RaisePropertyChanged();
             }
         }
