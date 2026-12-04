@@ -3873,8 +3873,14 @@ namespace Telegram.Views
 
             AppSettings.DisableAds = item.IsChecked;
 
-            // Toglie subito gli annunci gia' presenti nella chat aperta.
-            ViewModel.HideSponsoredMessage();
+            // Toglie subito gli annunci gia' presenti: qui ViewModel e' MainViewModel, non
+            // DialogViewModel, quindi non si puo' chiamare HideSponsoredMessage(). Si dice a
+            // TDLib di disabilitare gli annunci sponsorizzati per l'account, che e' la stessa
+            // richiesta che fa il pulsante "nascondi annuncio" dentro la chat.
+            if (item.IsChecked)
+            {
+                ViewModel.ClientService.Send(new Telegram.Td.Api.ToggleHasSponsoredMessagesEnabled(false));
+            }
 
             ToastPopup.Show(XamlRoot, item.IsChecked ? "Annunci disattivati" : "Annunci riattivati", item.IsChecked ? ToastPopupIcon.Success : ToastPopupIcon.Info);
         }
