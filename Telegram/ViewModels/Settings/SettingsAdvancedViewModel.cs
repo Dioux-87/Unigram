@@ -116,6 +116,36 @@ namespace Telegram.ViewModels.Settings
             }
         }
 
+        public bool LocalPremium
+        {
+            get => AppSettings.LocalPremium;
+            set
+            {
+                AppSettings.LocalPremium = value;
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool DisableAds
+        {
+            get => AppSettings.DisableAds;
+            set
+            {
+                AppSettings.DisableAds = value;
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool KeepDeletedMessages
+        {
+            get => AppSettings.KeepDeletedMessages;
+            set
+            {
+                AppSettings.KeepDeletedMessages = value;
+                RaisePropertyChanged();
+            }
+        }
+
         public bool InstallBetaUpdates
         {
             get => AppSettings.InstallBetaUpdates;

@@ -22,8 +22,8 @@
 
                 <controls:StartupSwitch />
 
-                <controls:HeaderedControl Header="Ghost Mode (sperimentale)"
-                                          Footer="Sperimentale: attivare prima di leggere o aprire storie. Nessuna invisibilita garantita. Invii, interazioni o altre sessioni possono rivelare attivita.">
+                <controls:HeaderedControl Header="Ghost Mode"
+                                          Footer="Attivare prima di leggere o aprire storie. Nessuna invisibilita garantita. Invii, interazioni o altre sessioni possono rivelare attivita.">
                     <CheckBox IsChecked="{x:Bind ViewModel.GhostMode, Mode=TwoWay}"
                               Content="Attiva Ghost Mode"
                               Style="{StaticResource SettingsCheckBoxStyle}" />
@@ -38,6 +38,19 @@
                               Style="{StaticResource SettingsCheckBoxStyle}" />
                     <CheckBox IsChecked="{x:Bind ViewModel.GhostBlockOnline, Mode=TwoWay}"
                               Content="Non inviare stato online"
+                              Style="{StaticResource SettingsCheckBoxStyle}" />
+                </controls:HeaderedControl>
+
+                <controls:HeaderedControl Header="Funzioni Extra"
+                                          Footer="Funzioni locali: nessuna di queste modifica il tuo account sul server e nessuna sblocca limiti imposti da Telegram.">
+                    <CheckBox IsChecked="{x:Bind ViewModel.LocalPremium, Mode=TwoWay}"
+                              Content="Telegram Premium Locale"
+                              Style="{StaticResource SettingsCheckBoxStyle}" />
+                    <CheckBox IsChecked="{x:Bind ViewModel.DisableAds, Mode=TwoWay}"
+                              Content="Disattiva Annunci"
+                              Style="{StaticResource SettingsCheckBoxStyle}" />
+                    <CheckBox IsChecked="{x:Bind ViewModel.KeepDeletedMessages, Mode=TwoWay}"
+                              Content="Messaggi Eliminati Traslucidi"
                               Style="{StaticResource SettingsCheckBoxStyle}" />
                 </controls:HeaderedControl>
 
