@@ -112,6 +112,12 @@ namespace Telegram.ViewModels
         /// </summary>
         public MessageAnimationState AnimationState { get; set; }
 
+        /// <summary>
+        /// Ghost fork: true quando il messaggio e' stato cancellato da qualcuno ma lo teniamo
+        /// visibile in trasparenza (opzione "Messaggi eliminati traslucidi").
+        /// </summary>
+        public bool IsDeletedLocally { get; set; }
+
         public bool IsFirst { get; set; } = true;
         public bool IsLast { get; set; } = true;
 

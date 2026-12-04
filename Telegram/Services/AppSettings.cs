@@ -70,6 +70,33 @@ namespace Telegram.Services
             set => _local.AddOrUpdateValue(ref _ghostBlockOnline, "GhostBlockOnline", value);
         }
 
+        // Ghost fork: funzioni "AyuGram-style".
+        // Disattiva annunci: non chiede e non mostra messaggi sponsorizzati.
+        private static bool? _disableAds;
+        public static bool DisableAds
+        {
+            get => _disableAds ??= _local.GetValueOrDefault("DisableAds", false);
+            set => _local.AddOrUpdateValue(ref _disableAds, "DisableAds", value);
+        }
+
+        // Premium locale: sblocca solo la parte cosmetica/lato client di Premium.
+        // Nessun effetto sui limiti applicati dal server.
+        private static bool? _localPremium;
+        public static bool LocalPremium
+        {
+            get => _localPremium ??= _local.GetValueOrDefault("LocalPremium", false);
+            set => _local.AddOrUpdateValue(ref _localPremium, "LocalPremium", value);
+        }
+
+        // Messaggi eliminati traslucidi: invece di rimuovere i messaggi cancellati,
+        // li lasciamo nella lista mostrandoli in trasparenza, come AyuGram.
+        private static bool? _keepDeletedMessages;
+        public static bool KeepDeletedMessages
+        {
+            get => _keepDeletedMessages ??= _local.GetValueOrDefault("KeepDeletedMessages", false);
+            set => _local.AddOrUpdateValue(ref _keepDeletedMessages, "KeepDeletedMessages", value);
+        }
+
         private static StickersSettings _stickers;
         public static StickersSettings Stickers => _stickers ??= new StickersSettings(_local);
 

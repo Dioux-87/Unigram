@@ -988,6 +988,38 @@ namespace Telegram.ViewModels
             {
                 var table = update.MessageIds.ToHashSet();
 
+                // Ghost fork: "Messaggi eliminati traslucidi".
+                // Invece di togliere i messaggi dalla lista, li marchiamo come cancellati e
+                // lasciamo che la bolla li disegni in trasparenza. La rimozione vera avviene
+                // solo quando l'opzione e' disattivata.
+                if (AppSettings.KeepDeletedMessages)
+                {
+                    BeginOnUIThread(() =>
+                    {
+                        for (int i = 0; i < Items.Count; i++)
+                        {
+                            var message = Items[i];
+
+                            if (message.ChatId == update.ChatId && table.Contains(message.Id))
+                            {
+                                message.IsDeletedLocally = true;
+                                message.AnimationState = MessageAnimationState.None;
+
+                                Delegate?.UpdateBubbleWithMessageId(message.Key, bubble => bubble.UpdateDeletedState(message));
+                            }
+                            else if (message.ReplyTo is MessageReplyToMessage replyToMessage && replyToMessage.ChatId == update.ChatId && table.Contains(replyToMessage.MessageId))
+                            {
+                                message.ReplyToItem = null;
+                                message.ReplyToState = MessageReplyToState.Deleted;
+
+                                Handle(message, bubble => bubble.UpdateMessageReply(message), service => service.UpdateMessage(message));
+                            }
+                        }
+                    });
+
+                    return;
+                }
+
                 BeginOnUIThread(() =>
                 {
                     List<MessageViewModel> toBeDeleted = null;

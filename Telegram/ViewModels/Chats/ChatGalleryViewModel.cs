@@ -318,7 +318,8 @@ namespace Telegram.ViewModels.Chats
 
         public override async void PlaybackStarted(GalleryMedia item)
         {
-            if (_advertisementsHidden || item is not GalleryMessage { CanGetVideoAdvertisements: true } message)
+            // Ghost fork: con "Disattiva annunci" non chiediamo gli annunci video.
+            if (_advertisementsHidden || AppSettings.DisableAds || item is not GalleryMessage { CanGetVideoAdvertisements: true } message)
             {
                 return;
             }

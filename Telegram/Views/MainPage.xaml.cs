@@ -3706,6 +3706,40 @@ namespace Telegram.Views
             ghostMode.Command = new RelayCommand<ToggleMenuFlyoutItem>(MenuItemToggleGhostMode);
             flyout.Items.Add(ghostMode);
 
+            // Ghost fork: "Premium locale" e "Disattiva annunci", come in AyuGram.
+            var localPremium = new ToggleMenuFlyoutItem
+            {
+                Text = "Telegram Premium Locale",
+                IsChecked = AppSettings.LocalPremium
+            };
+
+            localPremium.Icon = MenuFlyoutHelper.CreateIcon(Icons.Premium);
+            localPremium.CommandParameter = localPremium;
+            localPremium.Command = new RelayCommand<ToggleMenuFlyoutItem>(MenuItemToggleLocalPremium);
+            flyout.Items.Add(localPremium);
+
+            var disableAds = new ToggleMenuFlyoutItem
+            {
+                Text = "Disattiva Annunci",
+                IsChecked = AppSettings.DisableAds
+            };
+
+            disableAds.Icon = MenuFlyoutHelper.CreateIcon(Icons.Block);
+            disableAds.CommandParameter = disableAds;
+            disableAds.Command = new RelayCommand<ToggleMenuFlyoutItem>(MenuItemToggleDisableAds);
+            flyout.Items.Add(disableAds);
+
+            var keepDeleted = new ToggleMenuFlyoutItem
+            {
+                Text = "Messaggi Eliminati Traslucidi",
+                IsChecked = AppSettings.KeepDeletedMessages
+            };
+
+            keepDeleted.Icon = MenuFlyoutHelper.CreateIcon(Icons.Delete);
+            keepDeleted.CommandParameter = keepDeleted;
+            keepDeleted.Command = new RelayCommand<ToggleMenuFlyoutItem>(MenuItemToggleKeepDeleted);
+            flyout.Items.Add(keepDeleted);
+
             if (ViewModel.ClientService.Options.CanUseTonWallet)
             {
                 flyout.CreateFlyoutItem(MenuItemWallet, Strings.WalletAttachMoney, Icons.Gram);
@@ -3812,6 +3846,49 @@ namespace Telegram.Views
             item.Icon = MenuFlyoutHelper.CreateIcon(enabled ? Icons.GhostFilled : Icons.EyeOff);
 
             ToastPopup.Show(XamlRoot, enabled ? "Modalità Fantasma attiva" : "Modalità Fantasma disattivata", enabled ? ToastPopupIcon.Success : ToastPopupIcon.Info);
+        }
+
+        private void MenuItemToggleLocalPremium(ToggleMenuFlyoutItem item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+
+            AppSettings.LocalPremium = item.IsChecked;
+
+            // IsPremium ora tiene conto del flag locale. Molte viste leggono il valore una
+            // sola volta alla creazione: riaprendo la chat o le impostazioni il cambiamento
+            // si vede subito, senza dover riavviare l'app.
+
+            ToastPopup.Show(XamlRoot, item.IsChecked ? "Premium locale attivo" : "Premium locale disattivato", item.IsChecked ? ToastPopupIcon.Success : ToastPopupIcon.Info);
+        }
+
+        private void MenuItemToggleDisableAds(ToggleMenuFlyoutItem item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+
+            AppSettings.DisableAds = item.IsChecked;
+
+            // Toglie subito gli annunci gia' presenti nella chat aperta.
+            ViewModel.HideSponsoredMessage();
+
+            ToastPopup.Show(XamlRoot, item.IsChecked ? "Annunci disattivati" : "Annunci riattivati", item.IsChecked ? ToastPopupIcon.Success : ToastPopupIcon.Info);
+        }
+
+        private void MenuItemToggleKeepDeleted(ToggleMenuFlyoutItem item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+
+            AppSettings.KeepDeletedMessages = item.IsChecked;
+
+            ToastPopup.Show(XamlRoot, item.IsChecked ? "I messaggi eliminati resteranno visibili in trasparenza" : "I messaggi eliminati verranno rimossi come prima", item.IsChecked ? ToastPopupIcon.Success : ToastPopupIcon.Info);
         }
 
         private void MenuItemContacts()

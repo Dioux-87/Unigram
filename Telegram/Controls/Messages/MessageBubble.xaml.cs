@@ -308,6 +308,8 @@ namespace Telegram.Controls.Messages
                 UpdateMessageReplyMarkup(message);
 
                 UpdateAttach(message);
+
+                UpdateDeletedState(message);
             }
 
             if (_highlight != null)
@@ -520,6 +522,21 @@ namespace Telegram.Controls.Messages
             }
 
             return builder.ToString();
+        }
+
+        /// <summary>
+        /// Ghost fork: un messaggio cancellato che teniamo in lista (opzione
+        /// "Messaggi eliminati traslucidi") viene disegnato in trasparenza,
+        /// invece di sparire come farebbe il client normale.
+        /// </summary>
+        public void UpdateDeletedState(MessageViewModel message)
+        {
+            if (ContentPanel == null)
+            {
+                return;
+            }
+
+            ContentPanel.Opacity = message != null && message.IsDeletedLocally ? 0.45 : 1;
         }
 
         public void UpdateAttach(MessageViewModel message)
