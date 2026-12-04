@@ -143,9 +143,16 @@ namespace Telegram.Services
             var allowed = (entireChat && GhostAutoTranslateEnabled)
                 || (entireChat ? ClientService.TranslateMessages : ClientService.TranslateChats);
 
-            if (string.IsNullOrEmpty(language) || !allowed)
+            // Ghost fork: se la lingua non e' ancora stata rilevata (null/und) non blocchiamo
+            // la barra: verra' nascosta solo quando la lingua nota risulta da non tradurre.
+            if (!allowed)
             {
                 return false;
+            }
+
+            if (string.IsNullOrEmpty(language) || string.Equals(language, LANG_UND, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
             }
 
             var split = language.Split('-');
