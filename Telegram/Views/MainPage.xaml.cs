@@ -3692,6 +3692,20 @@ namespace Telegram.Views
 
             flyout.CreateFlyoutItem(MenuItemSavedMessages, Strings.SavedMessages, Icons.Bookmark);
 
+            // Ghost fork: toggle rapido della modalita' fantasma direttamente dal menu principale,
+            // come in AyuGram. La stessa impostazione della pagina Impostazioni > Avanzate.
+            var ghostMode = new ToggleMenuFlyoutItem
+            {
+                Text = "Modalità Fantasma",
+                IsChecked = AppSettings.GhostMode
+            };
+
+            ghostMode.Icon = MenuFlyoutHelper.CreateIcon(AppSettings.GhostMode ? Icons.GhostFilled : Icons.EyeOff);
+            // Il CommandParameter e' lo stesso toggle: al click arriva in MenuItemToggleGhostMode.
+            ghostMode.CommandParameter = ghostMode;
+            ghostMode.Command = new RelayCommand<ToggleMenuFlyoutItem>(MenuItemToggleGhostMode);
+            flyout.Items.Add(ghostMode);
+
             if (ViewModel.ClientService.Options.CanUseTonWallet)
             {
                 flyout.CreateFlyoutItem(MenuItemWallet, Strings.WalletAttachMoney, Icons.Gram);
@@ -3773,6 +3787,31 @@ namespace Telegram.Views
             }
 
             NightModeService.Current.Switch(ActualTheme != ElementTheme.Dark ? TelegramTheme.Dark : TelegramTheme.Light, XamlRoot);
+        }
+
+        private void MenuItemToggleGhostMode(ToggleMenuFlyoutItem item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+
+            var enabled = item.IsChecked;
+
+            // Stessa sequenza della pagina Impostazioni > Avanzate: prima il flag, poi le opzioni
+            // TDLib, poi i badge e infine lo stato offline.
+            AppSettings.GhostMode = enabled;
+            ViewModel.ClientService.RefreshGhostUnreadBadges();
+            ViewModel.ClientService.ApplyGhostOptions();
+
+            if (enabled && AppSettings.GhostBlockOnline)
+            {
+                ViewModel.ClientService.RefreshGhostOffline();
+            }
+
+            item.Icon = MenuFlyoutHelper.CreateIcon(enabled ? Icons.GhostFilled : Icons.EyeOff);
+
+            ToastPopup.Show(XamlRoot, enabled ? "Modalità Fantasma attiva" : "Modalità Fantasma disattivata", enabled ? ToastPopupIcon.Success : ToastPopupIcon.Info);
         }
 
         private void MenuItemContacts()
