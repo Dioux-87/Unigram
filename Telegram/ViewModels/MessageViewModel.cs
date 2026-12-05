@@ -118,6 +118,12 @@ namespace Telegram.ViewModels
         /// </summary>
         public bool IsDeletedLocally { get; set; }
 
+        /// <summary>
+        /// Ghost fork: testo del messaggio prima dell'ultima modifica, per l'opzione
+        /// "Salva cronologia modifiche". Null se non e' stato ancora modificato.
+        /// </summary>
+        public string PreviousText { get; set; }
+
         public bool IsFirst { get; set; } = true;
         public bool IsLast { get; set; } = true;
 

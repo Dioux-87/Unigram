@@ -1005,6 +1005,10 @@ namespace Telegram.ViewModels
                                 message.IsDeletedLocally = true;
                                 message.AnimationState = MessageAnimationState.None;
 
+                                // Ghost fork, opzione spia: salva su disco il testo, cosi'
+                                // sopravvive al riavvio (l'opzione traslucida vive in memoria).
+                                GhostSpyService.SaveDeleted(ClientService, message.ChatId, ClientService.GetTitle(message.ChatId), message.Id, GhostSpyService.Describe(message));
+
                                 Delegate?.UpdateBubbleWithMessageId(message.Key, bubble => bubble.UpdateDeletedState(message));
                             }
                             else if (message.ReplyTo is MessageReplyToMessage replyToMessage && replyToMessage.ChatId == update.ChatId && table.Contains(replyToMessage.MessageId))
@@ -1068,6 +1072,10 @@ namespace Telegram.ViewModels
 
                         if (message.ChatId == update.ChatId && table.Contains(message.Id))
                         {
+                            // Ghost fork, opzione spia: il messaggio sta per essere rimosso,
+                            // ma se l'utente vuole conservarne traccia la scriviamo su disco.
+                            GhostSpyService.SaveDeleted(ClientService, message.ChatId, ClientService.GetTitle(message.ChatId), message.Id, GhostSpyService.Describe(message));
+
                             message.AnimationState = MessageAnimationState.Removed;
 
                             toBeDeleted ??= new();
@@ -1144,6 +1152,15 @@ namespace Telegram.ViewModels
                     {
                         message.Reset();
                         message.Content = update.NewContent;
+
+                        // Ghost fork, opzione spia: qui il testo e' gia' quello nuovo, quindi
+                        // possiamo scrivere la coppia prima/dopo raccolta da UpdateMessageEdited.
+                        if (AppSettings.SaveEditHistory && _pendingEdits.TryGetValue(message.Key, out string before))
+                        {
+                            _pendingEdits.Remove(message.Key);
+
+                            GhostSpyService.SaveEdit(ClientService, message.ChatId, ClientService.GetTitle(message.ChatId), message.Id, before, GhostSpyService.Describe(message));
+                        }
 
                         if (IsTranslating)
                         {
@@ -1329,6 +1346,23 @@ namespace Telegram.ViewModels
             {
                 Handle(update.ChatId, update.MessageId, message =>
                 {
+                    // Ghost fork, opzione spia: cattura il testo PRIMA che venga aggiornato.
+                    // UpdateMessageEdited arriva prima di UpdateMessageContent, quindi qui
+                    // message.Text e' ancora la versione precedente.
+                    if (AppSettings.SaveEditHistory)
+                    {
+                        var before = GhostSpyService.Describe(message);
+                        message.PreviousText = before;
+
+                        // Il testo "dopo" non e' ancora disponibile: lo scriviamo quando
+                        // arriva UpdateMessageContent (vedi Handle piu' sotto).
+                        message.EditDate = update.EditDate;
+                        message.ReplyMarkup = update.ReplyMarkup;
+
+                        _pendingEdits[message.Key] = before;
+                        return true;
+                    }
+
                     message.EditDate = update.EditDate;
                     message.ReplyMarkup = update.ReplyMarkup;
                     return true;
@@ -1336,6 +1370,11 @@ namespace Telegram.ViewModels
                 (bubble, message) => bubble.UpdateMessageEdited(message));
             }
         }
+
+        /// <summary>
+        /// Ghost fork: testi precedenti delle modifiche in attesa del contenuto aggiornato.
+        /// </summary>
+        private readonly Dictionary<MessageKey, string> _pendingEdits = new();
 
         public void Handle(UpdateMessageInteractionInfo update)
         {

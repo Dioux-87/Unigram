@@ -97,6 +97,21 @@ namespace Telegram.Services
             set => _local.AddOrUpdateValue(ref _keepDeletedMessages, "KeepDeletedMessages", value);
         }
 
+        // Spia: salva su disco i messaggi eliminati e la cronologia delle modifiche.
+        private static bool? _saveDeletedMessages;
+        public static bool SaveDeletedMessages
+        {
+            get => _saveDeletedMessages ??= _local.GetValueOrDefault("SaveDeletedMessages", false);
+            set => _local.AddOrUpdateValue(ref _saveDeletedMessages, "SaveDeletedMessages", value);
+        }
+
+        private static bool? _saveEditHistory;
+        public static bool SaveEditHistory
+        {
+            get => _saveEditHistory ??= _local.GetValueOrDefault("SaveEditHistory", false);
+            set => _local.AddOrUpdateValue(ref _saveEditHistory, "SaveEditHistory", value);
+        }
+
         private static StickersSettings _stickers;
         public static StickersSettings Stickers => _stickers ??= new StickersSettings(_local);
 

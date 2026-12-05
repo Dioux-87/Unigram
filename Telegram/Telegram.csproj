@@ -2078,6 +2078,7 @@
     <Compile Include="Services\PlaybackSource.cs" />
     <Compile Include="Services\ClientService.cs" />
     <Compile Include="Services\Session.cs" />
+    <Compile Include="Services\GhostSpyService.cs" />
     <Compile Include="Services\SettingsService.cs" />
     <Compile Include="Services\AppSettings.cs" />
     <Compile Include="Services\GhostUnreadSnapshot.cs" />
