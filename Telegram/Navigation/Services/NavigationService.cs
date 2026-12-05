@@ -47,6 +47,11 @@ namespace Telegram.Navigation.Services
         bool CanGoBack { get; }
         bool CanGoForward { get; }
 
+        /// <summary>
+        /// The back stack was edited directly, outside a navigation, which raises Navigated instead.
+        /// </summary>
+        event EventHandler BackStackChanged;
+
         void Suspend();
         void Resume();
 
@@ -189,7 +194,7 @@ namespace Telegram.Navigation.Services
             typeof(AuthorizationEmailAddressPage),
             typeof(AuthorizationEmailCodePage),
             typeof(AuthorizationPasswordPage),
-            //typeof(AuthorizationRecoveryPage),
+            typeof(AuthorizationRecoveryPage),
             typeof(AuthorizationRegistrationPage)
         };
 
@@ -204,6 +209,11 @@ namespace Telegram.Navigation.Services
         // The navigation in progress, for the frame's handlers.
         private NavigationStackItem _pendingEntry;
         private bool _pendingReplace;
+
+        // A back waiting a frame for its copy. Callers clear the forward stack right after GoBack,
+        // expecting the back to be done, so a clear in between has to reach the back too.
+        private int _deferredBackToken;
+        private bool _deferredBackClearsForward;
 
         private bool _blocked;
 
@@ -318,7 +328,7 @@ namespace Telegram.Navigation.Services
         {
             while (_backStack.Count > index + 1)
             {
-                RemoveFromBackStack(index + 1);
+                _backStack.RemoveAt(index + 1);
             }
 
             if (CanGoBack && back)
@@ -354,11 +364,13 @@ namespace Telegram.Navigation.Services
         public void InsertToBackStack(int index, Type type, object parameter = null)
         {
             _backStack.Insert(index, new NavigationStackItem(type, parameter));
+            BackStackChanged?.Invoke(this, EventArgs.Empty);
         }
 
         public void AddToBackStack(Type type, object parameter = null)
         {
             _backStack.Add(new NavigationStackItem(type, parameter));
+            BackStackChanged?.Invoke(this, EventArgs.Empty);
         }
 
         public void RemoveFromBackStack(int index)
@@ -366,17 +378,27 @@ namespace Telegram.Navigation.Services
             if (_backStack.Count > index)
             {
                 _backStack.RemoveAt(index);
+                BackStackChanged?.Invoke(this, EventArgs.Empty);
             }
         }
 
         public void ClearBackStack()
         {
-            _backStack.Clear();
+            if (_backStack.Count > 0)
+            {
+                _backStack.Clear();
+                BackStackChanged?.Invoke(this, EventArgs.Empty);
+            }
         }
 
         public void ClearForwardStack()
         {
             _forwardStack.Clear();
+
+            if (Frame?.IsFrozen(_deferredBackToken) is true)
+            {
+                _deferredBackClearsForward = true;
+            }
         }
 
         public void ClearCache(bool removeCachedPagesInBackStack = false)
@@ -458,7 +480,41 @@ namespace Telegram.Navigation.Services
                 transition = Reverse(_current?.Transition ?? PageTransition.Default);
             }
 
+            // A page reused in place leaves as a still copy of itself, which is only taken at the next
+            // commit: the page may only change after a frame. Only for a way in that asked for motion,
+            // which is what an in-place entry got from the copy too.
+            if (transition != PageTransition.Default && Frame.TryFreezeContent(entry.SourcePageType, transition, NavigationMode.Back, out int token))
+            {
+                _deferredBackToken = token;
+                _deferredBackClearsForward = false;
+                GoBackAfterFreeze(entry, transition, token);
+                return;
+            }
+
             NavigateCore(entry, transition, NavigationMode.Back, false);
+        }
+
+        private async void GoBackAfterFreeze(NavigationStackItem entry, PageTransition transition, int token)
+        {
+            await VisualUtilities.WaitForCompositionRenderedAsync();
+
+            // A navigation in the meantime took the copy and wins. Without one, the history may still
+            // have moved under the entry.
+            if (Frame.IsFrozen(token) is false)
+            {
+                return;
+            }
+
+            var clearForward = _deferredBackClearsForward;
+            _deferredBackClearsForward = false;
+
+            if (_blocked || _backStack.Count == 0 || _backStack[^1] != entry)
+            {
+                Frame.DiscardFrozenContent();
+                return;
+            }
+
+            NavigateCore(entry, transition, NavigationMode.Back, clearForward);
         }
 
         public void GoForward()

@@ -61,6 +61,19 @@
         <ResourceDictionary Source="ms-appx:///Controls/Messages/Content/WebPageContent.xaml" />
         <ResourceDictionary Source="ms-appx:///Controls/Messages/Content/ThumbnailContent.xaml" />
         <ResourceDictionary Source="ms-appx:///Controls/Messages/Content/InstantContent.xaml" />
+        <ResourceDictionary Source="ms-appx:///Controls/Messages/Service/MessageChatHasProtectedContentDisableRequestedContent.xaml" />
+        <ResourceDictionary Source="ms-appx:///Controls/Messages/Service/MessageChatSetBackgroundContent.xaml" />
+        <ResourceDictionary Source="ms-appx:///Controls/Messages/Service/MessageGiftContent.xaml" />
+        <ResourceDictionary Source="ms-appx:///Controls/Messages/Service/MessageGiveawayPrizeStarsContent.xaml" />
+        <ResourceDictionary Source="ms-appx:///Controls/Messages/Service/MessageHeaderAccountInfoContent.xaml" />
+        <ResourceDictionary Source="ms-appx:///Controls/Messages/Service/MessageHeaderMessageTopicContent.xaml" />
+        <ResourceDictionary Source="ms-appx:///Controls/Messages/Service/MessagePhotoContent.xaml" />
+        <ResourceDictionary Source="ms-appx:///Controls/Messages/Service/MessageSuggestBirthdateContent.xaml" />
+        <ResourceDictionary Source="ms-appx:///Controls/Messages/Service/MessageTonWalletTransferContent.xaml" />
+        <ResourceDictionary Source="ms-appx:///Controls/Messages/Service/MessageUnsupportedContent.xaml" />
+        <ResourceDictionary Source="ms-appx:///Controls/Messages/Service/MessageUpgradedGiftContent.xaml" />
+        <ResourceDictionary Source="ms-appx:///Controls/Messages/Service/MessageUpgradedGiftOnChainPurchaseOfferContent.xaml" />
+        <ResourceDictionary Source="ms-appx:///Controls/Messages/Service/MessageUpgradedGiftPurchaseOfferContent.xaml" />
         <ResourceDictionary Source="ms-appx:///Controls/Messages/MessageBubble.xaml" />
         <ResourceDictionary Source="ms-appx:///Controls/Messages/MessageForwardHeader.xaml" />
         <ResourceDictionary Source="ms-appx:///Controls/Messages/MessageFooter.xaml" />
@@ -89,6 +102,105 @@
            BasedOn="{StaticResource DefaultTextBoxStyle}" />
     <Style TargetType="local:PhoneTextBox"
            BasedOn="{StaticResource DefaultTextBoxStyle}" />
+
+    <Style TargetType="local:CodeTextBox">
+        <Setter Property="Foreground"
+                Value="{ThemeResource TextControlForeground}" />
+        <Setter Property="Background"
+                Value="Transparent" />
+        <Setter Property="IsSpellCheckEnabled"
+                Value="False" />
+        <Setter Property="IsTextPredictionEnabled"
+                Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="local:CodeTextBox">
+                    <Grid Background="{TemplateBinding Background}">
+                        <StackPanel x:Name="CellsPanel"
+                                    Orientation="Horizontal"
+                                    Spacing="8"
+                                    HorizontalAlignment="Center"
+                                    IsHitTestVisible="False" />
+                        <ScrollViewer x:Name="ContentElement"
+                                      Opacity="0"
+                                      HorizontalScrollMode="Disabled"
+                                      HorizontalScrollBarVisibility="Hidden"
+                                      VerticalScrollMode="Disabled"
+                                      VerticalScrollBarVisibility="Disabled"
+                                      IsTabStop="False"
+                                      ZoomMode="Disabled"
+                                      AutomationProperties.AccessibilityView="Raw" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="local:CodeTextBoxCell">
+        <Setter Property="Width"
+                Value="40" />
+        <Setter Property="Height"
+                Value="48" />
+        <Setter Property="Background"
+                Value="{ThemeResource TextControlBackground}" />
+        <Setter Property="BorderBrush"
+                Value="{ThemeResource TextControlBorderBrush}" />
+        <Setter Property="BorderThickness"
+                Value="1" />
+        <Setter Property="CornerRadius"
+                Value="{ThemeResource ControlCornerRadius}" />
+        <Setter Property="Foreground"
+                Value="{ThemeResource TextControlForeground}" />
+        <Setter Property="FontSize"
+                Value="20" />
+        <Setter Property="FontWeight"
+                Value="SemiBold" />
+        <Setter Property="IsTabStop"
+                Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="local:CodeTextBoxCell">
+                    <Grid x:Name="RootGrid"
+                          Background="{TemplateBinding Background}"
+                          BorderBrush="{TemplateBinding BorderBrush}"
+                          BorderThickness="{TemplateBinding BorderThickness}"
+                          CornerRadius="{TemplateBinding CornerRadius}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="Focused">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.Background"
+                                                Value="{ThemeResource TextControlBackgroundFocused}" />
+                                        <Setter Target="RootGrid.BorderBrush"
+                                                Value="{ThemeResource AccentFillColorDefaultBrush}" />
+                                        <Setter Target="RootGrid.BorderThickness"
+                                                Value="2" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Error">
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.BorderBrush"
+                                                Value="{ThemeResource SystemFillColorCriticalBrush}" />
+                                        <Setter Target="RootGrid.BorderThickness"
+                                                Value="2" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <TextBlock x:Name="ExitPresenter"
+                                   TextAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   IsTextScaleFactorEnabled="False" />
+                        <TextBlock x:Name="Presenter"
+                                   TextAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   IsTextScaleFactorEnabled="False" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style TargetType="local:ColorTextBox"
            BasedOn="{StaticResource DefaultTextBoxStyle}" />
     <Style TargetType="local:PrefixTextBox"
@@ -2236,13 +2348,16 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="local:StickyHeader">
-                    <Grid>
+                    <!-- The header takes input over its own box, and the background none: under a
+                         banner it reaches above the header, over what the page shows there. -->
+                    <Grid Background="Transparent">
                         <!-- Neither part carries an Opacity: XAML pushes UIElement.Opacity onto the
                              element visual, which would overwrite the expression driving it. The
                              control hides them on their visuals instead. -->
                         <Border x:Name="BackgroundPart"
                                 Background="{TemplateBinding Background}"
                                 Height="48"
+                                IsHitTestVisible="False"
                                 VerticalAlignment="Top" />
 
                         <!-- Drawn apart from the background so that a pinned StickyHeaderTabs can
@@ -2281,8 +2396,10 @@
             <Setter.Value>
                 <ControlTemplate TargetType="local:StickyHeaderChrome">
                     <!-- The box every page used to restate: it is what puts the two parts where
-                         StickyHeader.Follow expects to find them. -->
-                    <Grid MaxWidth="1000"
+                         StickyHeader.Follow expects to find them. Moved down under the banner by
+                         the control, with the header. -->
+                    <Grid x:Name="LayoutPart"
+                          MaxWidth="1000"
                           Margin="24,0">
                         <local:BackButton x:Name="BackPart"
                                           AutomationProperties.Name="{CustomResource AccDescrGoBack}"
@@ -2455,15 +2572,16 @@
                                       Grid.RowSpan="2"
                                       Grid.Row="1" />
 
+                                <!-- Spans the banner too, so the player rests on the same surface as the title.
+                                     Sized for the scrolled header, where its bottom line must not be scaled. -->
                                 <Border x:Name="DetailHeaderBackground"
                                         Visibility="Collapsed"
-                                        Height="48"
+                                        Margin="0,0,0,16"
                                         Background="{ThemeResource PageSubHeaderBackgroundBrush2}"
                                         BorderBrush="{ThemeResource NavigationViewContentGridBorderBrush}"
                                         BorderThickness="0,0,0,1"
                                         BackgroundSizing="InnerBorderEdge"
-                                        VerticalAlignment="Top"
-                                        Grid.Row="1" />
+                                        Grid.RowSpan="2" />
 
                                 <local:PlaybackOverlay Visibility="Collapsed"
                                                        Grid.Row="1"
@@ -3575,29 +3693,8 @@
         </Setter>
     </Style>
 
-    <Style TargetType="messages:MessageService">
-        <Setter Property="Background"
-                Value="{ThemeResource MessageServiceBackgroundBrush}" />
-        <Setter Property="BorderBrush"
-                Value="Transparent" />
-        <Setter Property="BorderThickness"
-                Value="0" />
-        <Setter Property="Padding"
-                Value="12,2,12,4" />
-        <Setter Property="HorizontalAlignment"
-                Value="Center" />
-        <Setter Property="VerticalAlignment"
-                Value="Center" />
-        <Setter Property="FontSize"
-                Value="{ThemeResource ControlContentThemeFontSize}" />
-        <Setter Property="UseSystemFocusVisuals"
-                Value="True" />
-        <Setter Property="HorizontalContentAlignment"
-                Value="Stretch" />
-        <Setter Property="VerticalContentAlignment"
-                Value="Stretch" />
-        <Setter Property="CornerRadius"
-                Value="{ThemeResource MessageServiceCornerRadius}" />
+    <Style TargetType="messages:MessageService"
+           BasedOn="{StaticResource MessageServiceButtonStyle}">
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="messages:MessageService">
@@ -3606,22 +3703,16 @@
                             <VisualStateGroup x:Name="CommonStates">
                                 <VisualState x:Name="Normal" />
                                 <VisualState x:Name="PointerOver">
-                                    <Storyboard>
-                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetProperty="Background"
-                                                                       Storyboard.TargetName="RootGrid">
-                                            <DiscreteObjectKeyFrame KeyTime="0"
-                                                                    Value="{ThemeResource NavigationViewItemBackgroundPointerOver}" />
-                                        </ObjectAnimationUsingKeyFrames>
-                                    </Storyboard>
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.Background"
+                                                Value="{ThemeResource NavigationViewItemBackgroundPointerOver}" />
+                                    </VisualState.Setters>
                                 </VisualState>
                                 <VisualState x:Name="Pressed">
-                                    <Storyboard>
-                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetProperty="Background"
-                                                                       Storyboard.TargetName="RootGrid">
-                                            <DiscreteObjectKeyFrame KeyTime="0"
-                                                                    Value="{ThemeResource NavigationViewItemBackgroundPressed}" />
-                                        </ObjectAnimationUsingKeyFrames>
-                                    </Storyboard>
+                                    <VisualState.Setters>
+                                        <Setter Target="RootGrid.Background"
+                                                Value="{ThemeResource NavigationViewItemBackgroundPressed}" />
+                                    </VisualState.Setters>
                                 </VisualState>
                             </VisualStateGroup>
                         </VisualStateManager.VisualStateGroups>
@@ -3631,22 +3722,29 @@
                         </Grid.RowDefinitions>
                         <Grid x:Name="RootGrid"
                               CornerRadius="{TemplateBinding CornerRadius}">
-                            <ContentPresenter x:Name="ContentPresenter"
-                                              AutomationProperties.AccessibilityView="Raw"
-                                              Background="{TemplateBinding Background}"
-                                              CornerRadius="{TemplateBinding CornerRadius}"
-                                              ContentTemplate="{TemplateBinding ContentTemplate}"
-                                              ContentTransitions="{TemplateBinding ContentTransitions}"
-                                              Content="{TemplateBinding Content}"
-                                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              Padding="{TemplateBinding Padding}"
-                                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
-                                              BorderBrush="{TemplateBinding BorderBrush}"
-                                              BorderThickness="{TemplateBinding BorderThickness}"
-                                              BackgroundSizing="InnerBorderEdge"
-                                              Opacity="{TemplateBinding ContentOpacity}" />
+                            <Border Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    BackgroundSizing="InnerBorderEdge"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Padding="{TemplateBinding Padding}"
+                                    Opacity="{TemplateBinding ContentOpacity}">
+                                <local:FormattedTextBlock x:Name="Text"
+                                                          Foreground="#FFFFFF"
+                                                          IconForeground="#FFFFFF"
+                                                          TextAlignment="Center"
+                                                          Style="{StaticResource CaptionFormattedTextBlockStyle}"
+                                                          FontFamily="{StaticResource EmojiThemeFontFamilyWithSymbols}"
+                                                          AutoFontSize="False"
+                                                          IsTextSelectionEnabled="False"
+                                                          HyperlinkStyle="None"
+                                                          HyperlinkForeground="#FFFFFF"
+                                                          HyperlinkFontWeight="SemiBold"
+                                                          Padding="0,0,0,4" />
+                            </Border>
                         </Grid>
                         <messages:ReactionsPanel x:Name="Reactions"
+                                                 x:Load="False"
                                                  MaxWidth="{StaticResource MessageMaxWidth}"
                                                  HorizontalAlignment="Stretch"
                                                  HorizontalContentAlignment="Center"
@@ -6975,28 +7073,19 @@
                                    Margin="-8,0,12,0"
                                    Grid.Column="2" />
 
-                        <ContentControl x:Name="BadgePresenter"
-                                        Content="{TemplateBinding Badge}"
-                                        Visibility="{TemplateBinding BadgeVisibility}"
-                                        FontFamily="{ThemeResource ContentControlThemeFontFamily}"
-                                        Foreground="{ThemeResource SystemControlDisabledChromeDisabledLowBrush}"
-                                        FontSize="14"
-                                        Padding="8,1,16,2"
-                                        HorizontalContentAlignment="Right"
-                                        VerticalContentAlignment="{TemplateBinding VerticalBadgeAlignment}"
-                                        IsTabStop="False"
-                                        Grid.RowSpan="2"
-                                        Grid.Column="1"
-                                        Grid.ColumnSpan="2">
-                            <ContentControl.ContentTransitions>
-                                <TransitionCollection>
-                                    <EntranceThemeTransition />
-                                </TransitionCollection>
-                            </ContentControl.ContentTransitions>
-                            <ContentControl.Clip>
-                                <RectangleGeometry Rect="0,0,1000,48" />
-                            </ContentControl.Clip>
-                        </ContentControl>
+                        <ContentPresenter x:Name="BadgePresenter"
+                                          x:Load="False"
+                                          Content="{TemplateBinding Badge}"
+                                          Visibility="Collapsed"
+                                          FontFamily="{ThemeResource ContentControlThemeFontFamily}"
+                                          Foreground="{ThemeResource SystemControlDisabledChromeDisabledLowBrush}"
+                                          FontSize="14"
+                                          Padding="8,1,16,2"
+                                          HorizontalContentAlignment="Right"
+                                          VerticalContentAlignment="{TemplateBinding VerticalBadgeAlignment}"
+                                          Grid.RowSpan="2"
+                                          Grid.Column="1"
+                                          Grid.ColumnSpan="2" />
 
                         <TextBlock x:Name="Chevron"
                                    x:Load="False"

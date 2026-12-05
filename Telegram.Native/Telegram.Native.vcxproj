@@ -8,10 +8,10 @@
     <TelegramWinUI Condition="'$(TelegramWinUI)' == '' And '$(SolutionName)' == 'Telegram.WinUI'">true</TelegramWinUI>
   </PropertyGroup>
   <Import Project="..\packages\Microsoft.Windows.CppWinRT.3.0.260715.1\build\native\Microsoft.Windows.CppWinRT.props" Condition="Exists('..\packages\Microsoft.Windows.CppWinRT.3.0.260715.1\build\native\Microsoft.Windows.CppWinRT.props')" />
-  <Import Project="..\packages\Microsoft.WindowsAppSDK.Base.2.6.5\build\native\Microsoft.WindowsAppSDK.Base.props" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.Base.2.6.5\build\native\Microsoft.WindowsAppSDK.Base.props')" />
-  <Import Project="..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.6.5\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.props" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.6.5\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.props')" />
-  <Import Project="..\packages\Microsoft.WindowsAppSDK.Foundation.2.6.5\build\native\Microsoft.WindowsAppSDK.Foundation.props" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.Foundation.2.6.5\build\native\Microsoft.WindowsAppSDK.Foundation.props')" />
-  <Import Project="..\packages\Microsoft.WindowsAppSDK.WinUI.2.6.5\build\native\Microsoft.WindowsAppSDK.WinUI.props" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.WinUI.2.6.5\build\native\Microsoft.WindowsAppSDK.WinUI.props')" />
+  <Import Project="..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.props" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.props')" />
+  <Import Project="..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.props" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.props')" />
+  <Import Project="..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.props" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.props')" />
+  <Import Project="..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.props" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.props')" />
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|ARM64">
       <Configuration>Debug</Configuration>
@@ -385,11 +385,18 @@
     <ClInclude Include="Text\CoreTextEditContext.h" Condition="'$(TelegramWinUI)' == 'true'">
       <DependentUpon>Text\CoreTextEditContext.idl</DependentUpon>
     </ClInclude>
+    <ClInclude Include="StartupSplash.h" Condition="'$(TelegramWinUI)' == 'true'">
+      <DependentUpon>StartupSplash.idl</DependentUpon>
+    </ClInclude>
     <ClInclude Include="Graphics\WalletCardTextures.h" />
     <ClInclude Include="Composition\DwmThumbnail.h" />
     <ClInclude Include="Composition\WindowVisual.h" />
     <ClInclude Include="Controls\ControlEx.h">
       <DependentUpon>Controls\ControlEx.idl</DependentUpon>
+      <SubType>Code</SubType>
+    </ClInclude>
+    <ClInclude Include="Controls\RenderCallback.h">
+      <DependentUpon>Controls\RenderCallback.idl</DependentUpon>
       <SubType>Code</SubType>
     </ClInclude>
     <ClInclude Include="AppModelPaths.h" />
@@ -1356,10 +1363,17 @@
     <ClCompile Include="Text\CoreTextEditContext.cpp" Condition="'$(TelegramWinUI)' == 'true'">
       <DependentUpon>Text\CoreTextEditContext.idl</DependentUpon>
     </ClCompile>
+    <ClCompile Include="StartupSplash.cpp" Condition="'$(TelegramWinUI)' == 'true'">
+      <DependentUpon>StartupSplash.idl</DependentUpon>
+    </ClCompile>
     <ClCompile Include="Graphics\WalletCardTextures.cpp" />
     <ClCompile Include="Composition\WindowVisual.cpp" />
     <ClCompile Include="Controls\ControlEx.cpp">
       <DependentUpon>Controls\ControlEx.idl</DependentUpon>
+      <SubType>Code</SubType>
+    </ClCompile>
+    <ClCompile Include="Controls\RenderCallback.cpp">
+      <DependentUpon>Controls\RenderCallback.idl</DependentUpon>
       <SubType>Code</SubType>
     </ClCompile>
     <ClCompile Include="FatalError.cpp">
@@ -1675,6 +1689,9 @@
     <Midl Include="Controls\ControlEx.idl">
       <SubType>Designer</SubType>
     </Midl>
+    <Midl Include="Controls\RenderCallback.idl">
+      <SubType>Designer</SubType>
+    </Midl>
     <Midl Include="FatalError.idl">
       <SubType>Designer</SubType>
     </Midl>
@@ -1731,6 +1748,7 @@
     <Midl Include="Graphics\StickerCurlSurface.idl" />
     <Midl Include="Graphics\WalletCardSurface.idl" />
     <Midl Include="Text\CoreTextEditContext.idl" Condition="'$(TelegramWinUI)' == 'true'" />
+    <Midl Include="StartupSplash.idl" Condition="'$(TelegramWinUI)' == 'true'" />
     <Midl Include="NativeUtils.idl" />
     <Midl Include="TextHost.idl" />
     <Midl Include="AI\TextRecognizer.idl" />
@@ -1785,10 +1803,10 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
     <Import Project="..\packages\Microsoft.Windows.CppWinRT.3.0.260715.1\build\native\Microsoft.Windows.CppWinRT.targets" Condition="Exists('..\packages\Microsoft.Windows.CppWinRT.3.0.260715.1\build\native\Microsoft.Windows.CppWinRT.targets')" />
-    <Import Project="..\packages\Microsoft.WindowsAppSDK.Base.2.6.5\build\native\Microsoft.WindowsAppSDK.Base.targets" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.Base.2.6.5\build\native\Microsoft.WindowsAppSDK.Base.targets')" />
-    <Import Project="..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.6.5\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.6.5\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets')" />
-    <Import Project="..\packages\Microsoft.WindowsAppSDK.Foundation.2.6.5\build\native\Microsoft.WindowsAppSDK.Foundation.targets" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.Foundation.2.6.5\build\native\Microsoft.WindowsAppSDK.Foundation.targets')" />
-    <Import Project="..\packages\Microsoft.WindowsAppSDK.WinUI.2.6.5\build\native\Microsoft.WindowsAppSDK.WinUI.targets" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.WinUI.2.6.5\build\native\Microsoft.WindowsAppSDK.WinUI.targets')" />
+    <Import Project="..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.targets" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.targets')" />
+    <Import Project="..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets')" />
+    <Import Project="..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.targets" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.targets')" />
+    <Import Project="..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.targets" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.targets')" />
     <Import Project="..\packages\Microsoft.Web.WebView2.1.0.4129.50\build\native\Microsoft.Web.WebView2.targets" Condition="'$(TelegramWinUI)' == 'true' And Exists('..\packages\Microsoft.Web.WebView2.1.0.4129.50\build\native\Microsoft.Web.WebView2.targets')" />
   </ImportGroup>
   <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
@@ -1797,14 +1815,14 @@
     </PropertyGroup>
     <Error Condition="!Exists('..\packages\Microsoft.Windows.CppWinRT.3.0.260715.1\build\native\Microsoft.Windows.CppWinRT.props')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.Windows.CppWinRT.3.0.260715.1\build\native\Microsoft.Windows.CppWinRT.props'))" />
     <Error Condition="!Exists('..\packages\Microsoft.Windows.CppWinRT.3.0.260715.1\build\native\Microsoft.Windows.CppWinRT.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.Windows.CppWinRT.3.0.260715.1\build\native\Microsoft.Windows.CppWinRT.targets'))" />
-    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.Base.2.6.5\build\native\Microsoft.WindowsAppSDK.Base.props')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.Base.2.6.5\build\native\Microsoft.WindowsAppSDK.Base.props'))" />
-    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.Base.2.6.5\build\native\Microsoft.WindowsAppSDK.Base.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.Base.2.6.5\build\native\Microsoft.WindowsAppSDK.Base.targets'))" />
-    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.6.5\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.props')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.6.5\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.props'))" />
-    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.6.5\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.6.5\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets'))" />
-    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.Foundation.2.6.5\build\native\Microsoft.WindowsAppSDK.Foundation.props')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.Foundation.2.6.5\build\native\Microsoft.WindowsAppSDK.Foundation.props'))" />
-    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.Foundation.2.6.5\build\native\Microsoft.WindowsAppSDK.Foundation.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.Foundation.2.6.5\build\native\Microsoft.WindowsAppSDK.Foundation.targets'))" />
-    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.WinUI.2.6.5\build\native\Microsoft.WindowsAppSDK.WinUI.props')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.WinUI.2.6.5\build\native\Microsoft.WindowsAppSDK.WinUI.props'))" />
-    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.WinUI.2.6.5\build\native\Microsoft.WindowsAppSDK.WinUI.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.WinUI.2.6.5\build\native\Microsoft.WindowsAppSDK.WinUI.targets'))" />
+    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.props')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.props'))" />
+    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.Base.2.7.0\build\native\Microsoft.WindowsAppSDK.Base.targets'))" />
+    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.props')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.props'))" />
+    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.InteractiveExperiences.2.7.0\build\native\Microsoft.WindowsAppSDK.InteractiveExperiences.targets'))" />
+    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.props')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.props'))" />
+    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.Foundation.2.7.0\build\native\Microsoft.WindowsAppSDK.Foundation.targets'))" />
+    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.props')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.props'))" />
+    <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.WinUI.2.7.0\build\native\Microsoft.WindowsAppSDK.WinUI.targets'))" />
     <Error Condition="'$(TelegramWinUI)' == 'true' And !Exists('..\packages\Microsoft.Web.WebView2.1.0.4129.50\build\native\Microsoft.Web.WebView2.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.Web.WebView2.1.0.4129.50\build\native\Microsoft.Web.WebView2.targets'))" />
   </Target>
 </Project>

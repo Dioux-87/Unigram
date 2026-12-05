@@ -198,6 +198,28 @@
     <CustomBeforeMicrosoftCommonTargets>$(MSBuildThisFileDirectory)Telegram.WinUI.Unpackaged.targets</CustomBeforeMicrosoftCommonTargets>
   </PropertyGroup>
 
+  <!-- TelegramXaml: our build of Microsoft.ui.xaml.dll and its <lang>\*.mui in place of the Windows
+       App SDK's, packaged or not; Libraries\winui\<platform> unless something sets it. Required: the
+       app draws through a render callback only our build has. LoadMUILibrary only takes a .mui whose
+       checksum matches the DLL's, so every one is replaced, and one left over from the SDK would make
+       the first localized string a fail-fast. -->
+  <Target Name="UseTelegramXaml" AfterTargets="AddMicrosoftWindowsAppSDKPayloadFilesFromComponents">
+    <PropertyGroup>
+      <_TelegramXamlDir Condition="'$(TelegramXaml)' != ''">$([MSBuild]::EnsureTrailingSlash('$(TelegramXaml)'))</_TelegramXamlDir>
+    </PropertyGroup>
+    <Error Condition="'$(_TelegramXamlDir)' == '' or !Exists('$(_TelegramXamlDir)Microsoft.ui.xaml.dll')" Text="No Microsoft.ui.xaml.dll in '$(TelegramXaml)'. The WinUI app needs our build of XAML, not the Windows App SDK's: run Bootstrap.ps1 (its windows target builds it into Libraries\winui), or set TelegramXaml to a folder with one. See Documentation\Build-instructions.md." />
+    <ItemGroup>
+      <_TelegramXamlStock Include="@(None)" Condition="'%(Filename)%(Extension)' == 'Microsoft.ui.xaml.dll' or '%(Filename)%(Extension)' == 'Microsoft.ui.xaml.dll.mui'" />
+      <_TelegramXaml Include="@(_TelegramXamlStock->'$(_TelegramXamlDir)%(Link)')" />
+    </ItemGroup>
+    <Error Condition="'@(_TelegramXamlStock)' == ''" Text="TelegramXaml is set, but the Windows App SDK payload has no Microsoft.ui.xaml.dll to replace: it is only laid down self-contained." />
+    <Error Condition="!Exists('%(_TelegramXaml.Identity)')" Text="$(TelegramXaml) has no %(_TelegramXaml.Link) to replace the Windows App SDK's." />
+    <ItemGroup>
+      <None Remove="@(_TelegramXamlStock)" />
+      <None Include="@(_TelegramXaml)" />
+    </ItemGroup>
+  </Target>
+
   <PropertyGroup>
     <!-- See the file: it exists for maxversiontested, without which WindowsXamlManager fails
          E_UNEXPECTED in a process with no package manifest to read the OS version from. -->
@@ -232,6 +254,10 @@
     <WinUIPackageIdentity Condition="'$(WinUIPackageIdentity)' == ''">38833FF26BA1D.UnigramWinUI</WinUIPackageIdentity>
     <WinUIPackageDisplayName Condition="'$(WinUIPackageDisplayName)' == ''">Unigram WinUI</WinUIPackageDisplayName>
     <WinUIClaimSuffix Condition="'$(WinUIClaimSuffix)' == ''">winui</WinUIClaimSuffix>
+    <!-- One per identity, and none shared with the unpackaged one in ToastActivator.cs: a CLSID
+         names a single server, and these can all be installed on one machine. -->
+    <WinUIToastActivatorClsid Condition="'$(WinUIIdentity)' == 'Bundle'">B90A8FE5-E598-474E-A884-D0D9F915354A</WinUIToastActivatorClsid>
+    <WinUIToastActivatorClsid Condition="'$(WinUIToastActivatorClsid)' == ''">63E7C543-3A15-4972-98B5-EC7D8B2D3C9D</WinUIToastActivatorClsid>
     <!-- The source manifest is Telegram\Package.appxmanifest, which says 12.7.0.12195 and has not
          moved since - it is only used to deploy the app project from Visual Studio, so nothing
          bumps it. Set here instead, and in the generated manifest's path for the reason the
@@ -258,7 +284,7 @@
     <!-- Package.Win32.xslt, not a copy of it: what it removes is everything the UWP app model
          means and a full trust desktop process does not have, and that set is identical for both
          desktop flavours. A second stylesheet would drift the first time one of them changed. -->
-    <XslTransformation XmlInputPaths="$(WinUIAppxManifest)" XslInputPath="Package.Win32.xslt" OutputPaths="$(WinUIAppxManifest).tmp" />
+    <XslTransformation XmlInputPaths="$(WinUIAppxManifest)" XslInputPath="Package.Win32.xslt" OutputPaths="$(WinUIAppxManifest).tmp" Parameters="&lt;Parameter Name='ToastActivatorClsid' Value='$(WinUIToastActivatorClsid)' /&gt;" />
     <Copy SourceFiles="$(WinUIAppxManifest).tmp" DestinationFiles="$(WinUIAppxManifest)" />
     <Delete Files="$(WinUIAppxManifest).tmp" />
 
@@ -298,6 +324,20 @@
          means nothing to a process that will not be registered anyway. -->
     <AppxManifest Condition="'$(Unpackaged)' != 'true'" Include="$(WinUIAppxManifest)" />
   </ItemGroup>
+
+  <!-- The manifest's activator CLSID, for the class object ToastActivator registers. Written
+       straight after PrepareForBuild rather than before CoreCompile, because the XAML compiler's
+       own pass compiles the sources first. The path is spelled out rather than kept in a body
+       property: IntermediateOutputPath is only set by the common targets, after this file. -->
+  <ItemGroup>
+    <Compile Include="$(IntermediateOutputPath)ToastActivator.Packaged.g.cs" />
+  </ItemGroup>
+  <Target Name="GenerateToastActivatorClsid" AfterTargets="PrepareForBuild">
+    <WriteLinesToFile File="$(IntermediateOutputPath)ToastActivator.Packaged.g.cs" Overwrite="true" WriteOnlyWhenDifferent="true" Lines="namespace Telegram.Common { internal static partial class ToastActivator { private const string PackagedClsid = &quot;$(WinUIToastActivatorClsid)&quot;%3B } }" />
+    <ItemGroup>
+      <FileWrites Include="$(IntermediateOutputPath)ToastActivator.Packaged.g.cs" />
+    </ItemGroup>
+  </Target>
 
   <!-- The desktop CRT the payload links against, added to the generated manifest for the reason
        Package.Win32.Final.xslt documents: without it Telegram.Native fails to load inside the
@@ -347,7 +387,7 @@
       The two halves of the Windows App SDK this app is, rather than the Microsoft.WindowsAppSDK
       metapackage that pulls all ten. WinUI brings Base, Foundation and InteractiveExperiences with
       it; Runtime is the framework package reference and the MSIX tooling. The versions are the
-      ones the 2.6.5 metapackage pins, so this is the same servicing set, minus the four leaves
+      ones the 2.7.0 metapackage pins, so this is the same servicing set, minus the four leaves
       nothing here calls: AI, ML, Widgets and Search.
 
       ML is the one that pays for itself. It ships app-local rather than in the framework package -
@@ -508,6 +548,25 @@
         <RelativePath>$(TargetName)$(NativeSymbolExt)</RelativePath>
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+
+  <!--
+    The MSIX tooling's WinAppSdkRemoveLinkedFilesFromPayload strips the JIT build's copy-local files
+    from an AOT package by removing @(_AssembliesToSkipPublish), which .NET 11's ILCompiler no longer
+    produces (it is _RuntimePackFilesToSkipPublish there). Left alone, the package carries CoreCLR,
+    the framework IL and WinRT.*.dll beside the native exe. Whatever the JIT build copies that publish
+    did not is dropped here, so the payload is the publish output, as it is unpackaged.
+  -->
+  <Target Name="RemoveUnpublishedFilesFromAotPayload" AfterTargets="WinAppSdkRemoveLinkedFilesFromPayload" BeforeTargets="_ComputeAppxPackagePayload" Condition="'$(PublishAot)' == 'true' and '$(IncludePublishItemsOutputGroup)' == 'true'">
+    <ItemGroup>
+      <_AotPublished Include="@(PackagingOutputs)" Condition="'%(PackagingOutputs.OutputGroup)' == 'PublishItemsOutputGroupOutput'" />
+      <_AotBuildCopies Include="@(PackagingOutputs)" Condition="'%(PackagingOutputs.OutputGroup)' == 'CopyLocalFilesOutputGroup' or '%(PackagingOutputs.OutputGroup)' == 'GetCopyToOutputDirectoryItemsOutputGroup'" />
+      <_AotBuildCopies Remove="@(_AotPublished)" MatchOnMetadata="TargetPath" MatchOnMetadataOptions="PathLike" />
+    </ItemGroup>
+    <Error Condition="'@(_AotPublished)' == ''" Text="No publish items in the package payload: the unpublished build copies cannot be told apart." />
+    <ItemGroup>
+      <PackagingOutputs Remove="@(_AotBuildCopies)" MatchOnMetadata="TargetPath" MatchOnMetadataOptions="PathLike" />
     </ItemGroup>
   </Target>
 

@@ -7,6 +7,7 @@
 
 using System;
 using Telegram.Controls.Cells;
+using Telegram.Controls.Chats;
 using Telegram.Navigation.Services;
 using Telegram.Navigation;
 using Telegram.ViewModels;
@@ -22,6 +23,7 @@ namespace Telegram.Views.Profile
         public ProfileVoiceTabPage()
         {
             InitializeComponent();
+            ScrollingHost.RegisterPropertyChangedCallback(ListViewBase.SelectionModeProperty, OnCellSelectionModeChanged);
         }
 
         protected override void OnNavigatedTo(NavigatedEventArgs e)
@@ -54,7 +56,7 @@ namespace Telegram.Views.Profile
                     if (!IsProfile)
                     {
                         args.ItemContainer.BorderThickness = new Thickness(0);
-                        args.ItemContainer.Background = null;
+                        args.ItemContainer.Background = TransparentBackground;
                     }
 
                     if (args.Item is MessageWithOwner message)
@@ -64,6 +66,11 @@ namespace Telegram.Views.Profile
                     else
                     {
                         cell.Hide();
+                    }
+
+                    if (args.ItemContainer is TableAccessibleChatListViewItem container)
+                    {
+                        container.EndPrepare();
                     }
 
                     args.Handled = true;

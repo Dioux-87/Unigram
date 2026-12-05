@@ -69,6 +69,8 @@ namespace Telegram.Navigation
 
         private bool _consolidated;
 
+        private bool _splash;
+
         internal WindowContext(Window window)
         {
             BackgroundMode.Leave();
@@ -120,12 +122,9 @@ namespace Telegram.Navigation
             // NightModeService only recolours the caption buttons on a theme change.
             UpdateTitleBar();
 
-            // A package's windows take their icon from the manifest. Without one the taskbar
-            // button still finds the exe's, but its thumbnails and Alt+Tab ask the window.
-            if (!ApiInfo.HasPackageIdentity)
-            {
-                SetIcon(_handle);
-            }
+            // The manifest logo only reaches the taskbar button, packaged or not: the title bar,
+            // Alt+Tab and the thumbnails ask the window.
+            SetIcon(_handle);
 
             Title = _window.Title;
 
@@ -188,6 +187,12 @@ namespace Telegram.Navigation
             // different state it can be in, and none of them covers the others - a hidden window
             // is not a minimized one, and neither is the same as one that is simply behind.
             var appWindow = _window.AppWindow;
+
+            // Shown without it, the window's first frames are its GDI erase and then bare Mica.
+            if (_splash && !appWindow.IsVisible)
+            {
+                StartupSplash.WaitUntilShown();
+            }
 
             if (!appWindow.IsVisible && OpenMaximized)
             {
@@ -295,6 +300,7 @@ namespace Telegram.Navigation
 
             _consolidated = true;
 
+            HideSplash();
             RaiseClosed();
 
             lock (_activeLock)
@@ -996,6 +1002,46 @@ namespace Telegram.Navigation
         }
 
         /// <summary>
+        /// Covers the window from its first show until its content has rendered, which for the main
+        /// window is MainPage's first layout. Built on a thread of its own while the window is set
+        /// up, and waited for in <see cref="Activate"/>.
+        /// </summary>
+        internal void ShowSplash()
+        {
+            // Mica's base colours, which is what the content fades in over.
+            var background = NightModeService.Current.GetCalculatedElementTheme() == ElementTheme.Dark
+                ? Color.FromArgb(0xFF, 0x20, 0x20, 0x20)
+                : Color.FromArgb(0xFF, 0xF3, 0xF3, 0xF3);
+
+            StartupSplash.Show(Handle, background);
+            _splash = true;
+
+            // The passcode lock sets the content from the constructor, which runs before this.
+            if (_content != null)
+            {
+                _content.Loaded += OnSplashContentLoaded;
+            }
+        }
+
+        private void OnSplashContentLoaded(object sender, RoutedEventArgs e)
+        {
+            ((FrameworkElement)sender).Loaded -= OnSplashContentLoaded;
+
+            // Loaded comes at the end of the layout pass, so the frame rendered next is the first
+            // one with the content in it.
+            VisualUtilities.QueueCallbackForCompositionRendered(this, HideSplash);
+        }
+
+        private void HideSplash()
+        {
+            if (_splash)
+            {
+                _splash = false;
+                StartupSplash.Hide();
+            }
+        }
+
+        /// <summary>
         /// A picker in a desktop process has no owning window of its own, and shows nothing until
         /// it is given one: every FileOpenPicker, FileSavePicker and FolderPicker has to be
         /// initialized with the HWND it should be modal to.
@@ -1017,6 +1063,11 @@ namespace Telegram.Navigation
 
         partial void SetHostContent(UIElement content)
         {
+            if (_splash && content is FrameworkElement element)
+            {
+                element.Loaded += OnSplashContentLoaded;
+            }
+
             _window.Content = content;
 
             _minSize = content is WindowPresenter { Content: RichTextWindow } ? new Size(468, 500) : new Size(320, 500);

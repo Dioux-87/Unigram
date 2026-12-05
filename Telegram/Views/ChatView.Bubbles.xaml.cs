@@ -62,7 +62,7 @@ namespace Telegram.Views
         {
             if (_messagesShift.HasRanges())
             {
-                var panel = Messages.ItemsPanelRoot as ItemsStackPanel;
+                var panel = Messages.ItemsStackPanel;
                 if (panel != null)
                 {
                     var reverse = panel.ItemsUpdatingScrollMode == ItemsUpdatingScrollMode.KeepLastItemInView;
@@ -139,7 +139,7 @@ namespace Telegram.Views
                 return;
             }
 
-            var panel = Messages.ItemsPanelRoot as ItemsStackPanel;
+            var panel = Messages.ItemsStackPanel;
             if (panel == null /*|| panel.FirstVisibleIndex < 0 || panel.LastVisibleIndex >= _messages.Count*/)
             {
                 return;
@@ -1247,7 +1247,7 @@ namespace Telegram.Views
         {
             var builder = new StringBuilder();
 
-            if (Messages.ItemsPanelRoot is ItemsStackPanel panel)
+            if (Messages.ItemsStackPanel is ItemsStackPanel panel)
             {
                 builder.AppendFormat("live {0}   cache [{1}-{2}]", panel.Children.Count, panel.FirstCacheIndex, panel.LastCacheIndex);
                 builder.AppendLine();
@@ -1297,7 +1297,7 @@ namespace Telegram.Views
             // recycled ItemContainer available to be reused.
             if (args.ItemContainer is ChatHistoryViewItem selector)
             {
-                if (selector.TypeName.Equals(typeName))
+                if (selector.TypeName == typeName)
                 {
                     // Suggestion matches what we want, so remove it from the recycle queue
                     relevantHashSet.Matched++;
@@ -1494,11 +1494,7 @@ namespace Telegram.Views
                 }
                 else if (content is MessageSelector checkbox)
                 {
-                    // TODO: are there chances that at this point TextArea is not up to date yet?
                     checkbox.IsTrackerEnabled = !FromPreview;
-                    checkbox.PrepareForItemOverride(message,
-                        _viewModel.Type is DialogType.History or DialogType.Thread or DialogType.ScheduledMessages
-                        && _replyEnabled is true);
 
                     if (checkbox.Content is MessageBubble bubble)
                     {
@@ -1621,11 +1617,6 @@ namespace Telegram.Views
             _contentRecycleOwed.Clear();
         }
 
-        private void OnPreparingContainerForItem(object sender, ChatHistoryViewItem selector)
-        {
-            selector.AddHandler(ContextRequestedEvent, _contextRequestedHandler ??= new ContextRequestedHandler(Message_ContextRequested), true);
-        }
-
         private void Item_SizeChanged(object sender, SizeChangedEventArgs e)
         {
             var next = e.NewSize.ToVector2();
@@ -1633,7 +1624,7 @@ namespace Telegram.Views
 
             var diff = next.Y - prev.Y;
 
-            var panel = Messages.ItemsPanelRoot as ItemsStackPanel;
+            var panel = Messages.ItemsStackPanel;
             if (panel == null || prev.Y == next.Y || Math.Abs(diff) == 6)
             {
                 return;
@@ -1803,7 +1794,7 @@ namespace Telegram.Views
 
         public bool IsItemVisible(MessageKey key)
         {
-            if (Messages.ItemsPanelRoot is ItemsStackPanel panel && _messageIdToSelector.TryGetValue(key, out var container))
+            if (Messages.ItemsStackPanel is ItemsStackPanel panel && _messageIdToSelector.TryGetValue(key, out var container))
             {
                 var index = Messages.IndexFromContainer(container);
                 return index >= panel.FirstVisibleIndex && index <= panel.LastVisibleIndex;

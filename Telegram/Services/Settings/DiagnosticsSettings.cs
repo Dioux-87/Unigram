@@ -64,14 +64,6 @@ namespace Telegram.Services.Settings
             set => AddOrUpdateValue(ref _legacyScrollBars, "LegacyScrollBars", value);
         }
 
-        // WinUI only, and read once at startup: the composition engine is chosen per process.
-        private bool? _useSystemCompositor;
-        public bool UseSystemCompositor
-        {
-            get => _useSystemCompositor ??= GetValueOrDefault("UseSystemCompositor", false);
-            set => AddOrUpdateValue(ref _useSystemCompositor, "UseSystemCompositor", value);
-        }
-
         private bool? _disableDatabase;
         public bool DisableDatabase
         {
@@ -275,13 +267,6 @@ namespace Telegram.Services.Settings
         {
             get => _connectedAnimationsDebug ??= GetValueOrDefault("ConnectedAnimationsDebug", false);
             set => AddOrUpdateValue(ref _connectedAnimationsDebug, "ConnectedAnimationsDebug", value);
-        }
-
-        private bool? _parkChatPageDebug;
-        public bool ParkChatPageDebug
-        {
-            get => _parkChatPageDebug ??= GetValueOrDefault("ParkChatPageDebug", true);
-            set => AddOrUpdateValue(ref _parkChatPageDebug, "ParkChatPageDebug", value);
         }
 
         public bool IsLastErrorDiskFull { get; set; }

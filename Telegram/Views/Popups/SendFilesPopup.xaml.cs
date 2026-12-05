@@ -287,11 +287,6 @@ namespace Telegram.Views.Popups
 
         public long PaidMessageStarCount { get; private set; }
 
-        /// <summary>
-        /// Opens the editor on the first item once the popup is on screen.
-        /// </summary>
-        public bool EditOnOpen { get; set; }
-
         public SendFilesPopup(ComposeViewModel viewModel, StorageMediaSource source, Func<StorageMedia, bool> validating, bool media, ChatPermissions permissions, bool ttlAllowed, bool schedule, bool savedMessages, bool editing)
         {
             InitializeComponent();
@@ -375,8 +370,6 @@ namespace Telegram.Views.Popups
                 : Visibility.Visible;
 
             MoreButton.Margin = new Thickness(0, -62, editing ? 40 : 80, 0);
-
-            Opened += OnOpened;
 
             UpdateView();
             UpdatePanel();
@@ -1469,16 +1462,6 @@ namespace Telegram.Views.Popups
             Edit(args, sender as UIElement);
         }
 
-        private void OnOpened(ModalPopup sender, ModalPopupOpenedEventArgs args)
-        {
-            Opened -= OnOpened;
-
-            if (EditOnOpen && Items.Count > 0)
-            {
-                Edit(Items[0], null);
-            }
-        }
-
         private async void Edit(StorageMedia media, UIElement source)
         {
             if (source != null)
@@ -1489,6 +1472,11 @@ namespace Telegram.Views.Popups
             var popup = new EditMediaPopup(XamlRoot, ViewModel.ClientService, media);
 
             var confirm = await popup.ShowAsync();
+
+            // The editor is an overlay, which gives focus back to nothing: it lands on the page
+            // behind, and typing would go to the chat's composer instead of the caption.
+            CaptionInput.FocusInput(FocusState.Keyboard);
+
             if (confirm == ModalPopupResult.Primary)
             {
                 _thumbnails.Invalidate(media);
@@ -2218,7 +2206,10 @@ namespace Telegram.Views.Popups
                         var preview = new BitmapImage();
                         ThumbnailController.SetDecodeSize(preview, 300, 0, xamlRoot);
 
-                        using var stream = await media.File.OpenReadAsync();
+                        // This runs synchronously inside XAML's layout tick. A brokered file's first
+                        // call blocks on cross-process COM, whose modal loop pumps pointer input, and
+                        // WinUI halts the app on input that arrives while the tick holds its guard.
+                        using var stream = await Task.Run(async () => await media.File.OpenReadAsync());
                         await preview.SetSourceAsync(stream);
 
                         source = preview;

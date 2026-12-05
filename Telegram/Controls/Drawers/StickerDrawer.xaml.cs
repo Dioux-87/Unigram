@@ -7,6 +7,7 @@
 
 using System;
 using System.Collections.Generic;
+using Telegram.Collections;
 using Telegram.Common;
 using Telegram.Controls.Media;
 using Telegram.Streams;
@@ -15,6 +16,7 @@ using Telegram.ViewModels.Drawers;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Controls.Primitives;
+using Windows.UI.Xaml.Data;
 using Windows.UI.Xaml.Input;
 
 namespace Telegram.Controls.Drawers
@@ -51,7 +53,6 @@ namespace Telegram.Controls.Drawers
         // else in this list has more to fetch.
         private ScrollViewerIncrementalLoader _loader;
 
-        private readonly Dictionary<StickerViewModel, SelectorItem> _itemIdToSelector = new();
         private long _selectedSetId;
 
         private bool _isActive;
@@ -107,8 +108,6 @@ namespace Telegram.Controls.Drawers
 
         public void Deactivate()
         {
-            _itemIdToSelector.Clear();
-
             _isActive = false;
             _handler.UnloadItems();
             _toolbarHandler.UnloadItems();
@@ -124,8 +123,11 @@ namespace Telegram.Controls.Drawers
             // on the view model's collections alive past UnloadObject, and the view model can
             // still queue an Update from the aggregator.
             List.ItemsSource = null;
-            StickersSource.Source = null;
             Toolbar.ItemsSource = null;
+
+            // Only once the lists have let go of it: a change raised into a list that is tearing
+            // down crashes it.
+            ViewModel.Detach();
 
             if (_loader != null)
             {
@@ -170,10 +172,9 @@ namespace Telegram.Controls.Drawers
                     return;
                 }
 
-                var stickerSet = groupContainer.Content as StickerSetViewModel;
-                if (stickerSet != null)
+                if (groupContainer.Content is StickerGroup group)
                 {
-                    ItemClick?.Invoke(this, new StickerDrawerItemClickEventArgs(sticker, stickerSet.Id != 0));
+                    ItemClick?.Invoke(this, new StickerDrawerItemClickEventArgs(sticker, group.Id != 0));
                 }
             }
         }
@@ -197,7 +198,7 @@ namespace Telegram.Controls.Drawers
 
         private void Toolbar_ItemClick(object sender, ItemClickEventArgs e)
         {
-            if (e.ClickedItem is StickerSetViewModel set && set.Stickers != null)
+            if (e.ClickedItem is StickerGroup)
             {
                 List.ScrollIntoView(e.ClickedItem, ScrollIntoViewAlignment.Leading);
             }
@@ -237,40 +238,13 @@ namespace Telegram.Controls.Drawers
             }
         }
 
-        private async void OnChoosingGroupHeaderContainer(ListViewBase sender, ChoosingGroupHeaderContainerEventArgs args)
+        private void OnChoosingGroupHeaderContainer(ListViewBase sender, ChoosingGroupHeaderContainerEventArgs args)
         {
             if (args.GroupHeaderContainer == null)
             {
                 args.GroupHeaderContainer = new GridViewHeaderItem();
                 args.GroupHeaderContainer.Style = sender.GroupStyle[0].HeaderContainerStyle;
                 args.GroupHeaderContainer.ContentTemplate = sender.GroupStyle[0].HeaderTemplate;
-            }
-
-            if (args.Group is StickerSetViewModel group && !group.IsLoaded)
-            {
-                group.IsLoaded = true;
-
-                //Debug.WriteLine("Loading sticker set " + group.Id);
-
-                var response = await ViewModel.ClientService.SendAsync(new GetStickerSet(group.Id));
-                if (response is StickerSet full && IsConnected)
-                {
-                    group.Update(full, false);
-
-                    //return;
-
-                    foreach (var sticker in group.Stickers)
-                    {
-                        if (sticker.StickerValue != null && _itemIdToSelector.TryGetValue(sticker, out SelectorItem selector) && selector.ContentTemplateRoot is Grid content)
-                        {
-                            var animation = content.Children[0] as AnimatedImage;
-#if WINUI3
-                            animation.AtlasGroup = AtlasGroup.Stickers;
-#endif
-                            animation.Source = new DelayedFileSource(ViewModel.ClientService, sticker);
-                        }
-                    }
-                }
             }
         }
 
@@ -292,22 +266,19 @@ namespace Telegram.Controls.Drawers
 
         private void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
         {
-            var content = args.ItemContainer.ContentTemplateRoot as Grid;
+            var animation = args.ItemContainer.ContentTemplateRoot as AnimatedImage;
             var sticker = args.Item as StickerViewModel;
 
             if (args.InRecycleQueue || sticker == null)
             {
-                if (sticker != null)
-                {
-                    _itemIdToSelector.Remove(sticker);
-                }
-
+                animation.Source = null;
                 return;
             }
 
-            if (sticker?.StickerValue != null)
+            // A placeholder's set reports its stickers through the view once it loads, and the
+            // container is prepared again.
+            if (sticker.StickerValue != null)
             {
-                var animation = content.Children[0] as AnimatedImage;
 #if WINUI3
                 animation.AtlasGroup = AtlasGroup.Stickers;
 #endif
@@ -315,9 +286,6 @@ namespace Telegram.Controls.Drawers
             }
             else
             {
-                _itemIdToSelector[sticker] = args.ItemContainer;
-
-                var animation = content.Children[0] as AnimatedImage;
                 animation.Source = null;
             }
 
@@ -330,7 +298,7 @@ namespace Telegram.Controls.Drawers
             {
                 return;
             }
-            else if (args.Item is SupergroupStickerSetViewModel supergroup)
+            else if (args.Item is SupergroupStickerGroup supergroup)
             {
                 Automation.SetToolTip(args.ItemContainer, supergroup.Title);
 
@@ -349,7 +317,7 @@ namespace Telegram.Controls.Drawers
                 photo.Source = ProfilePictureSource.Chat(ViewModel.ClientService, chat);
                 args.Handled = true;
             }
-            else if (args.Item is StickerSetViewModel sticker)
+            else if (args.Item is StickerGroup sticker)
             {
                 Automation.SetToolTip(args.ItemContainer, sticker.Title);
 
@@ -374,6 +342,11 @@ namespace Telegram.Controls.Drawers
 
                 args.Handled = true;
             }
+        }
+
+        private GroupedItemsView ConvertItems(GroupedItemsView search, GroupedItemsView saved)
+        {
+            return search ?? saved;
         }
 
         /// <summary>
@@ -418,15 +391,15 @@ namespace Telegram.Controls.Drawers
                 return;
             }
 
-            var items = viewModel.Search(SearchField.Text, false);
-            BeginSearch(items != null);
+            var search = viewModel.Search(SearchField.Text, false);
+            BeginSearch(search != null);
 
-            if (items != null)
+            if (search != null)
             {
-                await items.SearchAsync();
+                await search.SearchAsync();
 
                 // A newer query may have replaced this one while its requests were in flight.
-                if (viewModel.SearchStickers != items)
+                if (viewModel.SearchStickers != search.View)
                 {
                     return;
                 }
@@ -478,7 +451,7 @@ namespace Telegram.Controls.Drawers
             }
 
             SearchField.SetLoading(false);
-            ShowHideEmpty(results is { Count: 0 });
+            ShowHideEmpty(results is { Groups.Count: 0 });
 
             HeaderRoot.Visibility = results == null
                 ? Visibility.Visible

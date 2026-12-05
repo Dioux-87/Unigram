@@ -34,8 +34,6 @@ namespace Telegram.Common
     /// </remarks>
     public sealed partial class TextShadow
     {
-        private static readonly Dictionary<string, bool> _installed = new();
-
         private readonly SpriteVisual _visual;
         private readonly OutlineMask _mask;
         private readonly CompositionPathGeometry _geometry;
@@ -107,19 +105,16 @@ namespace Telegram.Common
                 return;
             }
 
-            using var format = new CanvasTextFormat
+            using var format = CanvasFonts.CreateTextFormat(ResolveFamily(family));
+            format.FontSize = (float)source.FontSize;
+            format.FontWeight = source.FontWeight;
+            format.FontStyle = source.FontStyle;
+            format.WordWrapping = CanvasWordWrapping.NoWrap;
+            format.HorizontalAlignment = source.TextAlignment switch
             {
-                FontFamily = ResolveFamily(family),
-                FontSize = (float)source.FontSize,
-                FontWeight = source.FontWeight,
-                FontStyle = source.FontStyle,
-                WordWrapping = CanvasWordWrapping.NoWrap,
-                HorizontalAlignment = source.TextAlignment switch
-                {
-                    TextAlignment.Center => CanvasHorizontalAlignment.Center,
-                    TextAlignment.Right => CanvasHorizontalAlignment.Right,
-                    _ => CanvasHorizontalAlignment.Left
-                }
+                TextAlignment.Center => CanvasHorizontalAlignment.Center,
+                TextAlignment.Right => CanvasHorizontalAlignment.Right,
+                _ => CanvasHorizontalAlignment.Left
             };
 
             // Rooted with using: Win2D's UWP projection has no GC.KeepAlive, so a geometry whose
@@ -191,7 +186,7 @@ namespace Telegram.Common
 
                             if (run.ReadLocalValue(TextElement.FontFamilyProperty) != DependencyProperty.UnsetValue)
                             {
-                                layout.SetFontFamily(position, length, ResolveFamily(run.FontFamily?.Source));
+                                CanvasFonts.SetFontFamily(layout, position, length, ResolveFamily(run.FontFamily?.Source));
                             }
                         }
 
@@ -221,7 +216,7 @@ namespace Telegram.Common
         {
             if (string.IsNullOrEmpty(chain) || chain.IndexOf(',') < 0)
             {
-                return AppPaths.GetCanvasFontFamily(chain);
+                return chain;
             }
 
             var families = chain.Split(',');
@@ -230,31 +225,13 @@ namespace Telegram.Common
             {
                 var family = entry.Trim();
 
-                if (family.IndexOf('#') >= 0 || IsInstalled(family))
+                if (family.IndexOf('#') >= 0 || CanvasFonts.IsInstalled(family))
                 {
-                    return AppPaths.GetCanvasFontFamily(family);
+                    return family;
                 }
             }
 
-            return AppPaths.GetCanvasFontFamily(families[0].Trim());
-        }
-
-        private static bool IsInstalled(string family)
-        {
-            lock (_installed)
-            {
-                if (_installed.TryGetValue(family, out bool installed))
-                {
-                    return installed;
-                }
-
-                using var matching = CanvasFontSet.GetSystemFontSet().GetMatchingFonts(family, FontWeights.Normal, FontStretch.Normal, FontStyle.Normal);
-
-                installed = matching.Fonts.Count > 0;
-                _installed[family] = installed;
-
-                return installed;
-            }
+            return families[0].Trim();
         }
     }
 }

@@ -333,12 +333,12 @@ namespace Telegram.Controls.Chats
 
             if (_owner is ChatHistoryView view)
             {
-                if (view.ItemsPanelRoot == null)
+                if (view.ItemsStackPanel == null)
                 {
                     return;
                 }
 
-                foreach (var child in view.ItemsPanelRoot.Children)
+                foreach (var child in view.ItemsStackPanel.Children)
                 {
                     if (child is ChatHistoryViewItem container && container.ContentTemplateRoot is MessageSelector { ContentTemplateRoot: MessageBubble bubble })
                     {
@@ -485,7 +485,7 @@ namespace Telegram.Controls.Chats
 
             if (_owner is ChatHistoryView view)
             {
-                if (brush.Container?.ContentTemplateRoot is not MessageSelector selector || view.ItemsPanelRoot == null)
+                if (brush.Container?.ContentTemplateRoot is not MessageSelector selector || view.ItemsStackPanel == null)
                 {
                     return null;
                 }
@@ -493,7 +493,7 @@ namespace Telegram.Controls.Chats
                 var animation = compositor.CreateExpressionAnimation("-(scroll.Translation.Y + panel.Offset.Y + reference.Offset.Y + padding + bubble.Offset.Y)");
                 animation.SetReferenceParameter("reference", ElementCompositionPreview.GetElementVisual(brush.Container));
                 animation.SetReferenceParameter("bubble", selector.ContentTemplateVisual);
-                animation.SetReferenceParameter("panel", ElementCompositionPreview.GetElementVisual(view.ItemsPanelRoot));
+                animation.SetReferenceParameter("panel", ElementCompositionPreview.GetElementVisual(view.ItemsStackPanel));
                 animation.SetReferenceParameter("scroll", view.ScrollingPropertySet);
                 animation.SetScalarParameter("padding", brush.Padding);
 
@@ -703,9 +703,42 @@ namespace Telegram.Controls.Chats
     {
         private readonly ListViewBase _parent;
 
+        private bool _preparing;
+
         public TableAccessibleChatListViewItem(ListViewBase parent)
         {
             _parent = parent;
+            RegisterPropertyChangedCallback(IsSelectedProperty, OnSelectedChanged);
+        }
+
+        // The list sets IsSelected while it moves the container to another item, after
+        // ChoosingItemContainer and before ContainerContentChanging. That change is the new
+        // item's state rather than the user's, so it is applied without animation.
+        public void BeginPrepare()
+        {
+            _preparing = true;
+        }
+
+        public void EndPrepare()
+        {
+            _preparing = false;
+            UpdateSelection(false);
+        }
+
+        private void OnSelectedChanged(DependencyObject sender, DependencyProperty dp)
+        {
+            if (_preparing is false)
+            {
+                UpdateSelection(true);
+            }
+        }
+
+        public void UpdateSelection(bool animate)
+        {
+            if (ContentTemplateRoot is IMultipleElement element)
+            {
+                element.UpdateState(IsSelected, animate, _parent.SelectionMode == ListViewSelectionMode.Multiple);
+            }
         }
 
         protected override AutomationPeer OnCreateAutomationPeer()

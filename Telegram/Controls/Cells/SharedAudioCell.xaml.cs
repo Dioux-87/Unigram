@@ -17,21 +17,31 @@ using Windows.UI.Xaml.Controls;
 
 namespace Telegram.Controls.Cells
 {
-    public sealed partial class SharedAudioCell : ControlEx
+    public sealed partial class SharedAudioCell : SelectableFileButton
     {
         private MessageWithOwner _message;
         public MessageWithOwner Message => _message;
 
         private long _fileToken;
 
+        private readonly AutomaticDragHelper _drag;
+
         public SharedAudioCell()
         {
             DefaultStyleKey = typeof(SharedAudioCell);
+            Click += Button_Click;
+            DragStarting += OnDragStarting;
+
+            _drag = new AutomaticDragHelper(this, true);
+            _drag.StartDetectingDrag();
         }
 
         #region InitializeComponent
 
-        private FileButton Button;
+        private FileButton Button => this;
+
+        private Grid LayoutRoot;
+        private Grid Icon;
         private Grid DownloadRoot;
         private FileButton Download;
         private TextBlock Title;
@@ -41,15 +51,19 @@ namespace Telegram.Controls.Cells
 
         protected override void OnApplyTemplate()
         {
-            Button = GetTemplateChild(nameof(Button)) as FileButton;
+            base.OnApplyTemplate();
+
+            LayoutRoot = GetTemplateChild(nameof(LayoutRoot)) as Grid;
+            Icon = GetTemplateChild(nameof(Icon)) as Grid;
             DownloadRoot = GetTemplateChild(nameof(DownloadRoot)) as Grid;
             Download = GetTemplateChild(nameof(Download)) as FileButton;
             Title = GetTemplateChild(nameof(Title)) as TextBlock;
             TitleTrim = GetTemplateChild(nameof(TitleTrim)) as TextBlock;
             Subtitle = GetTemplateChild(nameof(Subtitle)) as TextBlock;
 
-            Button.Click += Button_Click;
             Download.Click += Download_Click;
+
+            SetSelectionTarget(LayoutRoot, Icon, 48, 24);
 
             _templateApplied = true;
 
@@ -63,6 +77,8 @@ namespace Telegram.Controls.Cells
 
         protected override void OnLoaded()
         {
+            base.OnLoaded();
+
             var message = _message;
             if (message == null)
             {
@@ -74,6 +90,8 @@ namespace Telegram.Controls.Cells
 
         protected override void OnUnloaded()
         {
+            base.OnUnloaded();
+
             LifetimeService.Current.Playback.SourceChanged -= OnPlaybackStateChanged;
             LifetimeService.Current.Playback.StateChanged -= OnPlaybackStateChanged;
             LifetimeService.Current.Playback.PositionChanged -= OnPositionChanged;
@@ -367,6 +385,11 @@ namespace Telegram.Controls.Cells
             }
 
             return null;
+        }
+
+        private void OnDragStarting(UIElement sender, DragStartingEventArgs args)
+        {
+            MessageHelper.DragStarting(sender, _message, args);
         }
 
         private void Button_Click(object sender, RoutedEventArgs e)

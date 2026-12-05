@@ -5,6 +5,7 @@
 // file LICENSE or copy at https://www.gnu.org/licenses/gpl-3.0.txt)
 //
 
+using System;
 using Telegram.Common;
 using Telegram.Controls;
 using Telegram.Controls.Chats;
@@ -14,9 +15,14 @@ using Telegram.Navigation;
 using Telegram.Td.Api;
 using Telegram.ViewModels;
 using Telegram.ViewModels.Profile;
+using Windows.UI;
 using Windows.UI.Xaml;
+using Windows.UI.Xaml.Automation.Peers;
+using Windows.UI.Xaml.Automation.Provider;
 using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Controls.Primitives;
 using Windows.UI.Xaml.Input;
+using Windows.UI.Xaml.Media;
 using Windows.UI.Xaml.Navigation;
 
 namespace Telegram.Views.Profile
@@ -91,6 +97,11 @@ namespace Telegram.Views.Profile
             }
         }
 
+        private void Message_DragStarting(UIElement sender, DragStartingEventArgs args)
+        {
+            MessageHelper.DragStarting(sender, ScrollingHost.ItemFromContainer(sender) as MessageWithOwner, args);
+        }
+
         #region Context menu
 
         private async void Message_ContextRequested(UIElement sender, ContextRequestedEventArgs args)
@@ -146,10 +157,10 @@ namespace Telegram.Views.Profile
                 }
 
                 flyout.CreateFlyoutItem(MessageSelect_Loaded, ViewModel.SelectMessage, message, Strings.Select, Icons.CheckmarkCircle);
-                flyout.CreateFlyoutItem(MessageSaveMedia_Loaded, ViewModel.CopyMessagePath, message, Strings.CopyAsPath, Icons.CopyAsPath);
-                flyout.CreateFlyoutItem(MessageSaveMedia_Loaded, ViewModel.SaveMessageMedia, message, Strings.SaveAs, Icons.SaveAs);
-                flyout.CreateFlyoutItem(MessageOpenMedia_Loaded, ViewModel.OpenMessageWith, message, Strings.OpenWith, Icons.OpenWith);
-                flyout.CreateFlyoutItem(MessageOpenFolder_Loaded, ViewModel.OpenMessageFolder, message, Strings.ShowInFolder, Icons.FolderOpen);
+
+                var files = new MessageFileActions(message, XamlRoot, ViewModel.StorageService);
+                files.CreateCopyItems(flyout);
+                files.CreateFileItems(flyout);
             }
 
             flyout.ShowAt(sender, args);
@@ -158,64 +169,6 @@ namespace Telegram.Views.Profile
         private bool MessageView_Loaded(MessageWithOwner message)
         {
             return true;
-        }
-
-        private bool MessageSaveMedia_Loaded(MessageWithOwner message)
-        {
-            if (message.SelfDestructType is not null || !message.CanBeSaved)
-            {
-                return false;
-            }
-
-            var file = message.GetFile();
-            if (file != null)
-            {
-                return file.Local.IsDownloadingCompleted;
-            }
-
-            return false;
-
-            return message.Content switch
-            {
-                MessagePhoto photo => photo.Photo.GetBig()?.Photo.Local.IsDownloadingCompleted ?? false,
-                MessageAudio audio => audio.Audio.AudioValue.Local.IsDownloadingCompleted,
-                MessageDocument document => document.Document.DocumentValue.Local.IsDownloadingCompleted,
-                MessageVideo video => video.Video.VideoValue.Local.IsDownloadingCompleted,
-                _ => false
-            };
-        }
-
-        private bool MessageOpenMedia_Loaded(MessageWithOwner message)
-        {
-            if (message.SelfDestructType is not null || !message.CanBeSaved)
-            {
-                return false;
-            }
-
-            return message.Content switch
-            {
-                MessageAudio audio => audio.Audio.AudioValue.Local.IsDownloadingCompleted,
-                MessageDocument document => document.Document.DocumentValue.Local.IsDownloadingCompleted,
-                MessageVideo video => video.Video.VideoValue.Local.IsDownloadingCompleted,
-                _ => false
-            };
-        }
-
-        private bool MessageOpenFolder_Loaded(MessageWithOwner message)
-        {
-            if (message.SelfDestructType is not null || !message.CanBeSaved)
-            {
-                return false;
-            }
-
-            return message.Content switch
-            {
-                MessagePhoto photo => ViewModel.StorageService.CheckAccessToFolder(photo.Photo.GetBig()?.Photo),
-                MessageAudio audio => ViewModel.StorageService.CheckAccessToFolder(audio.Audio.AudioValue),
-                MessageDocument document => ViewModel.StorageService.CheckAccessToFolder(document.Document.DocumentValue),
-                MessageVideo video => ViewModel.StorageService.CheckAccessToFolder(video.Video.VideoValue),
-                _ => false
-            };
         }
 
         private bool MessageDelete_Loaded(MessageWithOwner message, MessageProperties properties)
@@ -254,6 +207,13 @@ namespace Telegram.Views.Profile
                 if (args.Item is MessageWithOwner or null)
                 {
                     args.ItemContainer.ContextRequested += Message_ContextRequested;
+
+                    // A list's cells are file buttons that start their own drag.
+                    if (args.ItemContainer is ChatGridViewItem)
+                    {
+                        args.ItemContainer.CanDrag = true;
+                        args.ItemContainer.DragStarting += Message_DragStarting;
+                    }
                 }
             }
 
@@ -262,10 +222,46 @@ namespace Telegram.Views.Profile
                 args.ItemContainer.ContentTemplate = sender.ItemTemplateSelector.SelectTemplate(args.Item, args.ItemContainer);
             }
 
+            if (args.ItemContainer is TableAccessibleChatListViewItem container)
+            {
+                container.BeginPrepare();
+            }
+
             args.IsContainerPrepared = true;
         }
 
+        // The cell takes pointer presses itself, so an item click comes from the keyboard, a gamepad
+        // or UI Automation, and does what clicking the cell does.
+        protected void OnCellItemClick(object sender, ItemClickEventArgs e)
+        {
+            if (ScrollingHost.ContainerFromItem(e.ClickedItem) is SelectorItem { ContentTemplateRoot: ButtonBase { IsEnabled: true } button }
+                && FrameworkElementAutomationPeer.CreatePeerForElement(button)?.GetPattern(PatternInterface.Invoke) is IInvokeProvider provider)
+            {
+                provider.Invoke();
+            }
+        }
 
+        // Rows learn of the mode with their selection, so the ones whose selection did not change
+        // are told here.
+        protected void OnCellSelectionModeChanged(DependencyObject sender, DependencyProperty dp)
+        {
+            ScrollingHost.ForEach(UpdateSelection);
+        }
+
+        private static void UpdateSelection(SelectorItem container)
+        {
+            if (container is TableAccessibleChatListViewItem item)
+            {
+                item.UpdateSelection(false);
+            }
+        }
+
+        [ThreadStatic]
+        private static SolidColorBrush t_transparent;
+
+        // A cell that stops taking input while the list is selecting leaves the press to its row,
+        // which is only hit-testable with a background.
+        protected static SolidColorBrush TransparentBackground => t_transparent ??= new SolidColorBrush(Colors.Transparent);
 
         private ListViewBase _scrollingHost;
         public ListViewBase ScrollingHost => _scrollingHost ??= FindName(nameof(ScrollingHost)) as ListViewBase;

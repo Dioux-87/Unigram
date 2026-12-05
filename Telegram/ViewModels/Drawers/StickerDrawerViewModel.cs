@@ -21,48 +21,55 @@ namespace Telegram.ViewModels.Drawers
 {
     public partial class StickerDrawerViewModel : ViewModelBase
     {
+        // Past this many groups removed, inserted and moved, an update of the installed sets
+        // rebuilds the list in one go from the same groups, instead of one edit per group.
+        private const int MaxGroupEdits = 8;
+
         private readonly DisposableMutex _supergroupLock = new();
 
-        private readonly StickerSetViewModel _recentSet;
-        private readonly StickerSetViewModel _favoriteSet;
-        private readonly SupergroupStickerSetViewModel _groupSet;
+        private readonly StickerListGroup _favoriteGroup;
+        private readonly StickerListGroup _recentGroup;
+        private readonly SupergroupStickerGroup _groupSet;
 
-        private Dictionary<long, StickerSetViewModel> _installedSets;
+        private readonly Dictionary<long, StickerSetGroup> _installedSets = new();
 
         private long _groupSetId;
         private long _groupSetChatId;
 
         private long _chatId;
 
-        private bool _activated;
         private bool _updated;
-        private bool _updating;
+        private bool _built;
+        private bool _detached;
+
+        // An update of the installed sets that came in while the list was being built, whose
+        // own request may have been answered before it.
+        private bool _installedChanged;
+        private int _installedVersion;
 
         public StickerDrawerViewModel(IClientService clientService, ISettingsService settingsService, IEventAggregator aggregator)
             : base(clientService, settingsService, aggregator)
         {
-            _favoriteSet = new StickerSetViewModel(ClientService, new StickerSetInfo
+            _favoriteGroup = new StickerListGroup(ClientService, new StickerSetInfo
             {
                 Title = Strings.FavoriteStickers,
                 Name = "tg/favedStickers",
                 IsInstalled = true
             });
 
-            _recentSet = new StickerSetViewModel(ClientService, new StickerSetInfo
+            _recentGroup = new StickerListGroup(ClientService, new StickerSetInfo
             {
                 Title = Strings.RecentStickers,
                 Name = "tg/recentlyUsed",
                 IsInstalled = true
             });
 
-            _groupSet = new SupergroupStickerSetViewModel(ClientService, new StickerSetInfo
+            _groupSet = new SupergroupStickerGroup(ClientService, new StickerSetInfo
             {
                 Title = Strings.GroupStickers,
                 Name = "tg/groupStickers",
                 IsInstalled = true
             });
-
-            SavedStickers = new RangeObservableCollection<StickerSetViewModel>();
 
             Subscribe();
         }
@@ -87,7 +94,7 @@ namespace Telegram.ViewModels.Drawers
             {
                 if (result is Stickers favorite)
                 {
-                    BeginOnUIThread(() => Merge(_favoriteSet.Stickers, favorite.StickersValue));
+                    BeginOnUIThread(() => UpdateList(_favoriteGroup, favorite.StickersValue));
                 }
             });
         }
@@ -103,127 +110,61 @@ namespace Telegram.ViewModels.Drawers
             {
                 if (result is Stickers recent)
                 {
-                    BeginOnUIThread(() => Merge(_recentSet.Stickers, recent.StickersValue
-                        .Where(rec => !_favoriteSet.Stickers.Any(fav => fav.StickerValue.Id == rec.StickerValue.Id))
-                        .ToVector()));
+                    BeginOnUIThread(() => UpdateList(_recentGroup, ExcludeFavorites(recent.StickersValue)));
                 }
             });
         }
 
-        private void Merge(IList<StickerViewModel> destination, Vector<Sticker> origin)
-        {
-            if (destination.Count > 0)
-            {
-                for (int i = 0; i < destination.Count; i++)
-                {
-                    var sticker = destination[i];
-                    var index = -1;
-
-                    for (int j = 0; j < origin.Count; j++)
-                    {
-                        if (origin[j].SetId == sticker.SetId && origin[j].StickerValue.Id == sticker.StickerValue.Id)
-                        {
-                            index = j;
-                            break;
-                        }
-                    }
-
-                    if (index == -1)
-                    {
-                        destination.Remove(sticker);
-                        i--;
-                    }
-                }
-
-                for (int i = 0; i < origin.Count; i++)
-                {
-                    var sticker = origin[i];
-                    var index = -1;
-
-                    for (int j = 0; j < destination.Count; j++)
-                    {
-                        if (destination[j].SetId == sticker.SetId && destination[j].StickerValue.Id == sticker.StickerValue.Id)
-                        {
-                            destination[j].Update(sticker);
-
-                            index = j;
-                            break;
-                        }
-                    }
-
-                    if (index > -1 && index != i)
-                    {
-                        destination.RemoveAt(index);
-                        destination.Insert(Math.Min(i, destination.Count), new StickerViewModel(ClientService, sticker));
-                    }
-                    else if (index == -1)
-                    {
-                        destination.Insert(Math.Min(i, destination.Count), new StickerViewModel(ClientService, sticker));
-                    }
-                }
-            }
-            else
-            {
-                destination.Clear();
-                destination.AddRange(origin.Select(x => new StickerViewModel(ClientService, x)));
-            }
-        }
-
         public void Handle(UpdateInstalledStickerSets update)
         {
-            if (update.StickerType is not StickerTypeRegular || _updating || !_updated || !_activated)
+            if (update.StickerType is StickerTypeRegular)
             {
-                return;
+                BeginOnUIThread(RefreshInstalledSets);
             }
-
-            _updated = false;
-            _installedSets = null;
-            BeginOnUIThread(() => Update(null));
         }
 
-        public RangeObservableCollection<StickerSetViewModel> SavedStickers { get; private set; }
+        private GroupedItemsView _savedStickers;
+        /// <summary>
+        /// Favourites, recents, the group's set and the installed sets. Null until the first
+        /// <see cref="Update"/> has built it.
+        /// </summary>
+        public GroupedItemsView SavedStickers
+        {
+            get => _savedStickers;
+            private set => Set(ref _savedStickers, value);
+        }
 
         // The search in flight, kept apart from SearchStickers because that one also holds the
         // plain list the premium category produces, which has no cascade to cancel.
-        private SearchStickerSetsCollection _searchCollection;
+        private StickerSearch _search;
 
-        private RangeObservableCollection<StickerSetViewModel> _searchStickers;
-        public RangeObservableCollection<StickerSetViewModel> SearchStickers
+        private GroupedItemsView _searchStickers;
+        /// <summary>
+        /// What a search found, or null while nothing is searched.
+        /// </summary>
+        public GroupedItemsView SearchStickers
         {
             get => _searchStickers;
-            set
-            {
-                Set(ref _searchStickers, value);
-                RaisePropertyChanged(nameof(Stickers));
-            }
+            private set => Set(ref _searchStickers, value);
         }
 
-        public RangeObservableCollection<StickerSetViewModel> Stickers => SearchStickers ?? SavedStickers;
-
         /// <summary>
-        /// Starts a search and hands back the collection it will fill. The cascade runs on its
-        /// own; the caller awaits <see cref="SearchStickerSetsCollection.SearchAsync"/> on the
-        /// result when it needs to know that it has finished.
+        /// Starts a search and hands back the driver filling its view. The cascade runs on its
+        /// own; the caller awaits <see cref="StickerSearch.SearchAsync"/> on the result when it
+        /// needs to know that it has finished.
         /// </summary>
-        public SearchStickerSetsCollection Search(string query, bool emojiOnly)
+        public StickerSearch Search(string query, bool emojiOnly)
         {
-            // Whatever the previous query still has in flight belongs to a list that is about to
-            // be replaced, and must not write into it.
-            _searchCollection?.Cancel();
-            _searchCollection = null;
-
             if (string.IsNullOrWhiteSpace(query))
             {
-                SearchStickers = null;
+                SetSearch(null, null);
                 return null;
             }
 
-            var items = new SearchStickerSetsCollection(ClientService, new StickerTypeRegular(), query, _chatId, emojiOnly);
+            var search = new StickerSearch(ClientService, new StickerTypeRegular(), query, _chatId, emojiOnly);
+            SetSearch(search, search.View);
 
-            _searchCollection = items;
-            SearchStickers = items;
-
-            return items;
+            return search;
         }
 
         public async Task SearchAsync(EmojiCategorySource source)
@@ -238,24 +179,36 @@ namespace Telegram.ViewModels.Drawers
             }
             else
             {
-                _searchCollection?.Cancel();
-                _searchCollection = null;
-
-                SearchStickers = new RangeObservableCollection<StickerSetViewModel>();
+                var pending = new GroupedItemsView();
+                SetSearch(null, pending);
 
                 var response = await ClientService.SendAsync(new GetPremiumStickers(100));
-                if (response is Stickers stickers)
+                if (response is Stickers stickers && SearchStickers == pending && !_detached)
                 {
-                    // Filled before it is bound: adding the group afterwards would mutate the
-                    // grouped source the drawer is already showing.
-                    SearchStickers = new RangeObservableCollection<StickerSetViewModel>
+                    var group = new StickerListGroup(ClientService, new StickerSetInfo
                     {
-                        new StickerSetViewModel(ClientService,
-                            new StickerSetInfo(0, string.Empty, "emoji", null, null, false, false, false, false, new StickerTypeRegular(), false, false, false, stickers.StickersValue.Count, stickers.StickersValue),
-                            new StickerSet(0, string.Empty, "emoji", null, null, false, false, false, false, new StickerTypeRegular(), false, false, false, stickers.StickersValue, Array.Empty<Emojis>()))
-                    };
+                        Title = string.Empty,
+                        Name = "emoji",
+                        StickerType = new StickerTypeRegular()
+                    });
+
+                    group.Update(stickers.StickersValue);
+
+                    // Filled before it is bound, so nothing is raised.
+                    SetSearch(null, new GroupedItemsView(new ItemsGroup[] { group }));
                 }
             }
+        }
+
+        private void SetSearch(StickerSearch search, GroupedItemsView view)
+        {
+            // Whatever the previous query still has in flight belongs to a list that is being
+            // replaced, and must not raise into it.
+            _search?.Cancel();
+            _search = search;
+
+            SearchStickers?.Detach();
+            SearchStickers = view;
         }
 
         public async void UpdateSupergroupFullInfo(Chat chat, Supergroup group, SupergroupFullInfo fullInfo)
@@ -268,7 +221,7 @@ namespace Telegram.ViewModels.Drawers
                     {
                         _groupSetId = 0;
                         _groupSetChatId = 0;
-                        SavedStickers.Remove(_groupSet);
+                        RemoveGroupSet();
                     }
 
                     return;
@@ -276,7 +229,7 @@ namespace Telegram.ViewModels.Drawers
 
                 _groupSetId = 0;
                 _groupSetChatId = 0;
-                SavedStickers.Remove(_groupSet);
+                RemoveGroupSet();
 
                 if (AppSettings.Stickers.TryGetHiddenGroupStickerSet(chat.Id, out long hiddenSetId)
                     && hiddenSetId == fullInfo.StickerSetId)
@@ -289,26 +242,32 @@ namespace Telegram.ViewModels.Drawers
                     var response = await ClientService.SendAsync(new GetStickerSet(fullInfo.StickerSetId));
                     if (response is StickerSet stickerSet)
                     {
-                        _groupSet.Update(chat.Id, stickerSet);
+                        _groupSet.ChatId = chat.Id;
+                        _groupSet.Update(stickerSet.Stickers);
 
-                        if (_groupSet.Stickers != null && _groupSet.Stickers.Count > 0)
+                        if (_groupSet.Count > 0)
                         {
                             _groupSetId = stickerSet.Id;
                             _groupSetChatId = chat.Id;
-                            SavedStickers.Add(_groupSet);
+
+                            // Before the build, the build picks it up.
+                            if (_built)
+                            {
+                                SavedStickers.InsertGroup(IndexOfFixed(_groupSet), _groupSet);
+                            }
                         }
                     }
                 }
             }
         }
 
-        //public void HideGroup(TLChannelFull channelFull)
-        //{
-        //    var appData = ApplicationData.Current.LocalSettings.CreateContainer("Channels", ApplicationDataCreateDisposition.Always);
-        //    appData.Values["Stickers" + channelFull.Id] = channelFull.StickerSet?.Id ?? 0;
-
-        //    SavedStickers.Remove(_groupSet);
-        //}
+        private void RemoveGroupSet()
+        {
+            if (_groupSet.View != null)
+            {
+                SavedStickers.RemoveGroup(_groupSet);
+            }
+        }
 
         public async void Update(Chat chat)
         {
@@ -324,95 +283,382 @@ namespace Telegram.ViewModels.Drawers
                 return;
             }
 
-            _activated = true;
             _updated = true;
-            _updating = true;
 
-            var result1 = await ClientService.SendAsync(new GetFavoriteStickers());
-            var result2 = await ClientService.SendAsync(new GetRecentStickers(false));
-            var result4 = await GetInstalledSets();
+            // Each list stands on its own: one whose request fails is left out.
+            var favorite = await ClientService.SendAsync(new GetFavoriteStickers());
+            var recent = await ClientService.SendAsync(new GetRecentStickers(false));
+            var installed = await ClientService.SendAsync(new GetInstalledStickerSets(new StickerTypeRegular()));
 
-            if (result1 is Stickers favorite && result2 is Stickers recent)
+            // The first set is read before the list is bound, so the first frame isn't placeholders.
+            var sets = installed as StickerSets;
+            var first = default(StickerSet);
+
+            if (sets?.Sets.Count > 0)
             {
-                recent.StickersValue = recent.StickersValue
-                    .Where(rec => !favorite.StickersValue.Any(fav => fav.StickerValue.Id == rec.StickerValue.Id))
-                    .ToVector();
+                var response = await ClientService.SendAsync(new GetStickerSet(sets.Sets[0].Id));
+                first = response as StickerSet;
+            }
 
-                _favoriteSet.Update(favorite.StickersValue);
-                _recentSet.Update(recent.StickersValue);
+            if (_detached)
+            {
+                return;
+            }
 
-                var stickers = new List<StickerSetViewModel>();
-                if (_favoriteSet.Stickers.Count > 0)
+            if (favorite is Stickers favoriteStickers)
+            {
+                _favoriteGroup.Update(favoriteStickers.StickersValue);
+            }
+
+            if (recent is Stickers recentStickers)
+            {
+                _recentGroup.Update(ExcludeFavorites(recentStickers.StickersValue));
+            }
+
+            var groups = new List<ItemsGroup>(3 + (sets?.Sets.Count ?? 0));
+
+            if (_favoriteGroup.Count > 0)
+            {
+                groups.Add(_favoriteGroup);
+            }
+
+            if (_recentGroup.Count > 0)
+            {
+                groups.Add(_recentGroup);
+            }
+
+            if (_groupSet.Count > 0 && _groupSet.ChatId == _chatId)
+            {
+                groups.Add(_groupSet);
+            }
+
+            if (sets != null)
+            {
+                for (int i = 0; i < sets.Sets.Count; i++)
                 {
-                    stickers.Add(_favoriteSet);
-                }
-                if (_recentSet.Stickers.Count > 0)
-                {
-                    stickers.Add(_recentSet);
-                }
-                if (_groupSet.Stickers.Count > 0 && _groupSet.ChatId == chat?.Id)
-                {
-                    stickers.Add(_groupSet);
-                }
+                    var info = sets.Sets[i];
+                    var group = i == 0 && first?.Id == info.Id
+                        ? new StickerSetGroup(ClientService, info, first)
+                        : new StickerSetGroup(ClientService, info);
 
-                stickers.AddRange(result4);
+                    _installedSets[info.Id] = group;
+                    groups.Add(group);
+                }
+            }
 
-                SavedStickers.ReplaceWith(stickers);
-                _updating = false;
+            // Built whole before it is bound, so nothing is raised.
+            SavedStickers = new GroupedItemsView(groups);
+            _built = true;
+
+            if (_installedChanged)
+            {
+                _installedChanged = false;
+                RefreshInstalledSets();
             }
         }
 
-        private async Task<IEnumerable<StickerSetViewModel>> GetInstalledSets()
+        /// <summary>
+        /// Stops the saved list from raising anything. The drawer calls it once the list has let go
+        /// of it: requests still in flight complete into a list nobody shows.
+        /// </summary>
+        public void Detach()
         {
-            if (_installedSets != null)
+            _detached = true;
+            SavedStickers?.Detach();
+
+            _search?.Cancel();
+            SearchStickers?.Detach();
+        }
+
+        private IReadOnlyList<Sticker> ExcludeFavorites(Vector<Sticker> recent)
+        {
+            var favorites = _favoriteGroup.Stickers;
+            if (favorites.Count == 0)
             {
-                return _installedSets.Values;
+                return recent;
             }
 
-            var result1 = await ClientService.SendAsync(new GetInstalledStickerSets(new StickerTypeRegular()));
-            //var result2 = await ClientService.SendAsync(new GetTrendingStickerSets(new StickerTypeRegular(), 0, 100));
+            var result = new List<Sticker>(recent.Count);
 
-            if (result1 is StickerSets sets /*&& result2 is TrendingStickerSets trending*/)
+            foreach (var sticker in recent)
             {
-                var stickers = new List<object>();
-
-                var installedSets = new Dictionary<long, StickerSetViewModel>();
-
-                if (sets.Sets.Count > 0)
+                if (!Contains(favorites, sticker.StickerValue.Id))
                 {
-                    var result3 = await ClientService.SendAsync(new GetStickerSet(sets.Sets[0].Id));
-                    if (result3 is StickerSet set)
-                    {
-                        installedSets[set.Id] = new StickerSetViewModel(ClientService, sets.Sets[0], set);
-                    }
-
-                    for (int i = installedSets.Count; i < sets.Sets.Count; i++)
-                    {
-                        installedSets[sets.Sets[i].Id] = new StickerSetViewModel(ClientService, sets.Sets[i]);
-                    }
-
-                    //var existing = installedSets.Select(x => x.Id).ToArray();
-
-                    //foreach (var item in trending.Sets)
-                    //{
-                    //    if (existing.Contains(item.Id))
-                    //    {
-                    //        continue;
-                    //    }
-
-                    //    installedSets.Add(new StickerSetViewModel(ClientService, item));
-                    //}
+                    result.Add(sticker);
                 }
-                //else if (trending.Sets.Count > 0)
-                //{
-                //    installedSets.AddRange(trending.Sets.Select(x => new StickerSetViewModel(ClientService, x)));
-                //}
-
-                _installedSets = installedSets;
-                return installedSets.Values;
             }
 
-            return Array.Empty<StickerSetViewModel>();
+            return result;
+        }
+
+        private static bool Contains(IReadOnlyList<Sticker> stickers, int fileId)
+        {
+            for (int i = 0; i < stickers.Count; i++)
+            {
+                if (stickers[i].StickerValue.Id == fileId)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void UpdateList(StickerListGroup group, IReadOnlyList<Sticker> stickers)
+        {
+            // Before the build the group isn't in a list yet, and the build reads its own.
+            if (!_built)
+            {
+                return;
+            }
+
+            // A header with nothing under it goes, and comes back with the first sticker.
+            if (group.View == null)
+            {
+                group.Update(stickers);
+
+                if (stickers.Count > 0)
+                {
+                    SavedStickers.InsertGroup(IndexOfFixed(group), group);
+                }
+            }
+            else if (stickers.Count == 0)
+            {
+                SavedStickers.RemoveGroup(group);
+                group.Update(stickers);
+            }
+            else
+            {
+                group.Update(stickers);
+            }
+        }
+
+        // Where a list group goes: favourites, recents and the group's set lead the list, in that
+        // order, each only while it has stickers.
+        private int IndexOfFixed(ItemsGroup group)
+        {
+            var index = 0;
+
+            if (group == _favoriteGroup)
+            {
+                return index;
+            }
+            else if (_favoriteGroup.View != null)
+            {
+                index++;
+            }
+
+            if (group == _recentGroup)
+            {
+                return index;
+            }
+            else if (_recentGroup.View != null)
+            {
+                index++;
+            }
+
+            if (group == _groupSet)
+            {
+                return index;
+            }
+            else if (_groupSet.View != null)
+            {
+                index++;
+            }
+
+            return index;
+        }
+
+        private async void RefreshInstalledSets()
+        {
+            if (!_built)
+            {
+                _installedChanged = _updated;
+                return;
+            }
+
+            // Two updates in a row send two requests, and only the later one may apply.
+            var version = ++_installedVersion;
+
+            var response = await ClientService.SendAsync(new GetInstalledStickerSets(new StickerTypeRegular()));
+            if (response is StickerSets sets && version == _installedVersion && !_detached)
+            {
+                UpdateInstalledSets(sets.Sets);
+            }
+        }
+
+        /// <summary>
+        /// Brings the installed sets in line with a newer list by set id. Sets already read keep
+        /// what they hold.
+        /// </summary>
+        private void UpdateInstalledSets(IReadOnlyList<StickerSetInfo> sets)
+        {
+            var view = SavedStickers;
+            var offset = IndexOfFixed(null);
+
+            var target = new StickerSetGroup[sets.Count];
+            var existing = new bool[sets.Count];
+            var inserted = 0;
+
+            for (int i = 0; i < sets.Count; i++)
+            {
+                if (_installedSets.TryGetValue(sets[i].Id, out var group))
+                {
+                    target[i] = group;
+                    existing[i] = true;
+                }
+                else
+                {
+                    target[i] = new StickerSetGroup(ClientService, sets[i]);
+                    inserted++;
+                }
+            }
+
+            var oldIndex = new Dictionary<StickerSetGroup, int>(view.Groups.Count - offset);
+
+            for (int i = offset; i < view.Groups.Count; i++)
+            {
+                oldIndex[(StickerSetGroup)view.Groups[i]] = i;
+            }
+
+            // The groups that stay, in their new order, by where they are now. The longest run of
+            // them already in order stays put; every other one is moved.
+            var kept = new int[sets.Count];
+            var keptCount = 0;
+
+            for (int i = 0; i < sets.Count; i++)
+            {
+                if (existing[i])
+                {
+                    kept[keptCount++] = oldIndex[target[i]];
+                }
+            }
+
+            var stable = FindLongestIncreasingRun(kept, keptCount);
+            var stableCount = 0;
+
+            var stay = new HashSet<StickerSetGroup>();
+
+            for (int i = 0, k = 0; i < sets.Count; i++)
+            {
+                if (existing[i])
+                {
+                    if (stable[k++])
+                    {
+                        stay.Add(target[i]);
+                        stableCount++;
+                    }
+                }
+            }
+
+            var removed = oldIndex.Count - keptCount;
+            var moved = keptCount - stableCount;
+
+            _installedSets.Clear();
+
+            for (int i = 0; i < sets.Count; i++)
+            {
+                _installedSets[sets[i].Id] = target[i];
+            }
+
+            if (removed + inserted + moved > MaxGroupEdits)
+            {
+                var groups = new List<ItemsGroup>(offset + target.Length);
+
+                for (int i = 0; i < offset; i++)
+                {
+                    groups.Add(view.Groups[i]);
+                }
+
+                groups.AddRange(target);
+                view.ReplaceGroups(groups);
+            }
+            else
+            {
+                // From the end, so the indices still to visit don't shift.
+                for (int i = view.Groups.Count - 1; i >= offset; i--)
+                {
+                    if (!stay.Contains((StickerSetGroup)view.Groups[i]))
+                    {
+                        view.RemoveGroupAt(i);
+                    }
+                }
+
+                // What is left is already in the new order; the rest goes in around it.
+                for (int i = 0; i < target.Length; i++)
+                {
+                    var index = offset + i;
+                    if (index < view.Groups.Count && view.Groups[index] == target[i])
+                    {
+                        continue;
+                    }
+
+                    view.InsertGroup(index, target[i]);
+                }
+            }
+
+            for (int i = 0; i < sets.Count; i++)
+            {
+                if (existing[i])
+                {
+                    var group = target[i];
+                    var info = sets[i];
+
+                    var refresh = group.Title != info.Title
+                        || group.Thumbnail?.File.Id != info.Thumbnail?.File.Id;
+
+                    group.Update(info);
+
+                    // A header can't be changed in place.
+                    if (refresh)
+                    {
+                        view.RefreshGroup(group);
+                    }
+                }
+            }
+        }
+
+        // Marks the longest strictly increasing subsequence of values[0..count).
+        private static bool[] FindLongestIncreasingRun(int[] values, int count)
+        {
+            var tails = new int[count];
+            var previous = new int[count];
+            var length = 0;
+
+            for (int i = 0; i < count; i++)
+            {
+                int left = 0, right = length;
+
+                while (left < right)
+                {
+                    var mid = left + (right - left) / 2;
+                    if (values[tails[mid]] < values[i])
+                    {
+                        left = mid + 1;
+                    }
+                    else
+                    {
+                        right = mid;
+                    }
+                }
+
+                previous[i] = left > 0 ? tails[left - 1] : -1;
+                tails[left] = i;
+
+                if (left == length)
+                {
+                    length++;
+                }
+            }
+
+            var result = new bool[count];
+
+            for (int i = length > 0 ? tails[length - 1] : -1; i >= 0; i = previous[i])
+            {
+                result[i] = true;
+            }
+
+            return result;
         }
 
         private int _featuredUnreadCount;
@@ -720,7 +966,7 @@ namespace Telegram.ViewModels.Drawers
     }
 
     /// <summary>
-    /// The sticker panel search. Runs four sources, in this order: stickers already installed, then what the server finds, then
+    /// The sticker panel search, filling a view of its own. Runs four sources, in this order: stickers already installed, then what the server finds, then
     /// the packs whose name matches — locally first, then on the server.
     /// </summary>
     /// <remarks>
@@ -728,7 +974,7 @@ namespace Telegram.ViewModels.Drawers
     /// <see cref="SearchAsync"/>, and applies each source as it lands rather than waiting for the
     /// slowest one.
     /// </remarks>
-    public partial class SearchStickerSetsCollection : IncrementalCollection<StickerSetViewModel>
+    public sealed partial class StickerSearch : IIncrementalCollectionOwner
     {
         // What one page asks for. It is part of the key TDLib caches the result under, so it has
         // to be the same on every page or none of them ever hit.
@@ -751,12 +997,12 @@ namespace Telegram.ViewModels.Drawers
         // twice, and by the pages of the cloud pass, which can overlap.
         private readonly HashSet<int> _ids = new();
 
-        private StickerSetViewModel _cloudSet;
+        private StickerResultsGroup _cloudGroup;
         private int _offset;
 
         private bool _cancelled;
 
-        public SearchStickerSetsCollection(IClientService clientService, StickerType type, string query, long chatId, bool emojiOnly)
+        public StickerSearch(IClientService clientService, StickerType type, string query, long chatId, bool emojiOnly)
         {
             _clientService = clientService;
             _type = type;
@@ -768,8 +1014,13 @@ namespace Telegram.ViewModels.Drawers
             _cloudQuery = emojiOnly ? string.Empty : query;
 
             // Nothing to page until the first cloud page has come back and said there is.
-            HasMoreItems = false;
+            View = new GroupedItemsView
+            {
+                Loader = this
+            };
         }
+
+        public GroupedItemsView View { get; }
 
         /// <summary>
         /// Stops applying anything further. The cascade is not driven by the list, so there is no
@@ -778,7 +1029,7 @@ namespace Telegram.ViewModels.Drawers
         public void Cancel()
         {
             _cancelled = true;
-            HasMoreItems = false;
+            View.Detach();
         }
 
         public async Task SearchAsync()
@@ -800,13 +1051,13 @@ namespace Telegram.ViewModels.Drawers
             await SearchCloudStickersAsync(Strings.StickerOrEmojiGlobalSearchResult);
         }
 
-        protected override async Task<IncrementalLoadResult> OnLoadMoreItemsAsync(uint count)
+        async Task<IncrementalLoadResult> IIncrementalCollectionOwner.LoadMoreItemsAsync(uint count)
         {
-            var before = _cloudSet?.Stickers.Count ?? 0;
+            var before = _cloudGroup?.Count ?? 0;
             await SearchCloudStickersAsync(Strings.StickerOrEmojiGlobalSearchResult);
 
-            var added = (_cloudSet?.Stickers.Count ?? 0) - before;
-            return new IncrementalLoadResult((uint)Math.Max(added, 0), HasMoreItems);
+            var added = (_cloudGroup?.Count ?? 0) - before;
+            return new IncrementalLoadResult((uint)Math.Max(added, 0), View.HasMoreItems);
         }
 
         private async Task ResolveEmojisAsync()
@@ -829,8 +1080,8 @@ namespace Telegram.ViewModels.Drawers
 
         private async Task SearchLocalStickersAsync()
         {
-            // By the emoji the query resolved to, which is how both other clients look up what is
-            // installed. Passing the text instead finds almost nothing: get_stickers drops the
+            // By the emoji the query resolved to, which is how installed stickers are looked up.
+            // Passing the text instead finds almost nothing: get_stickers drops the
             // whole emoji list if any word in the query isn't an emoji, and falls back to matching
             // per-sticker keywords, which most regular sets don't carry. The text is still worth
             // one attempt when nothing resolved, since those keywords are all there is to go on.
@@ -842,7 +1093,7 @@ namespace Telegram.ViewModels.Drawers
                 var found = Collect(stickers);
                 if (found.Count > 0)
                 {
-                    AddGroup(CreateGroup(Strings.StickerOrEmojiSearchResult, found));
+                    View.AddGroup(new StickerResultsGroup(_clientService, CreateInfo(Strings.StickerOrEmojiSearchResult), found));
                 }
             }
         }
@@ -850,16 +1101,21 @@ namespace Telegram.ViewModels.Drawers
         private async Task SearchCloudStickersAsync(string title)
         {
             var response = await _clientService.SendAsync(new SearchStickers(_type, _emojis, _cloudQuery, new[] { _inputLanguage }, _offset, Limit));
-            if (response is not Stickers stickers || _cancelled)
+            if (_cancelled)
             {
-                HasMoreItems = false;
+                return;
+            }
+
+            if (response is not Stickers stickers)
+            {
+                View.HasMoreItems = false;
                 return;
             }
 
             _offset += stickers.StickersValue.Count;
 
             // td_api has no next offset to hand back, so a short page is the end of the results.
-            HasMoreItems = stickers.StickersValue.Count >= Limit;
+            View.HasMoreItems = stickers.StickersValue.Count >= Limit;
 
             var found = Collect(stickers);
             if (found.Count == 0)
@@ -867,16 +1123,14 @@ namespace Telegram.ViewModels.Drawers
                 return;
             }
 
-            if (_cloudSet == null)
+            if (_cloudGroup == null)
             {
-                _cloudSet = CreateGroup(title, found);
-                AddGroup(_cloudSet);
+                _cloudGroup = new StickerResultsGroup(_clientService, CreateInfo(title), found);
+                View.AddGroup(_cloudGroup);
             }
             else
             {
-                // A page after the first lands inside a group the list is already showing, which
-                // is an ordinary item add rather than the group add below.
-                _cloudSet.Stickers.AddRange(found.Select(x => new StickerViewModel(_clientService, x)));
+                _cloudGroup.Add(found);
             }
         }
 
@@ -885,22 +1139,32 @@ namespace Telegram.ViewModels.Drawers
             var response = await _clientService.SendAsync(new SearchInstalledStickerSets(_type, _query, Limit));
             if (response is StickerSets sets && !_cancelled)
             {
-                AddGroups(sets.Sets.Select(x => new StickerSetViewModel(_clientService, x)));
+                foreach (var info in sets.Sets)
+                {
+                    View.AddGroup(new StickerSetGroup(_clientService, info));
+                }
             }
         }
 
         private async Task SearchCloudSetsAsync()
         {
+            // Shown by their covers only.
             var response = await _clientService.SendAsync(new SearchStickerSets(_type, _query));
             if (response is StickerSets sets && !_cancelled)
             {
-                AddGroups(sets.Sets.Select(x => new StickerSetViewModel(_clientService, x, x.Covers)));
+                foreach (var info in sets.Sets)
+                {
+                    var group = new StickerListGroup(_clientService, info);
+                    group.Update((IReadOnlyList<Sticker>)info.Covers ?? Array.Empty<Sticker>());
+
+                    View.AddGroup(group);
+                }
             }
         }
 
-        private MutableVector<Sticker> Collect(Stickers stickers)
+        private List<Sticker> Collect(Stickers stickers)
         {
-            var result = new MutableVector<Sticker>();
+            var result = new List<Sticker>(stickers.StickersValue.Count);
 
             foreach (var sticker in stickers.StickersValue)
             {
@@ -913,42 +1177,14 @@ namespace Telegram.ViewModels.Drawers
             return result;
         }
 
-        private StickerSetViewModel CreateGroup(string title, MutableVector<Sticker> stickers)
+        private StickerSetInfo CreateInfo(string title)
         {
-            return new StickerSetViewModel(_clientService,
-                new StickerSetInfo(0, title, "emoji", null, null, false, false, false, false, _type, false, false, false, stickers.Count, stickers),
-                new StickerSet(0, title, "emoji", null, null, false, false, false, false, _type, false, false, false, stickers, Array.Empty<Emojis>()));
-        }
-
-        // Appending a group to a live grouped source takes the GridView through
-        // ModernCollectionBasePanel::OnGroupAdded, whose incremental group-cache renewal
-        // faults; a single Reset makes it rebuild the cache instead.
-        private void AddGroup(StickerSetViewModel group)
-        {
-            using (SuppressEvents())
+            return new StickerSetInfo
             {
-                Add(group);
-            }
-
-            Reset();
-        }
-
-        private void AddGroups(IEnumerable<StickerSetViewModel> groups)
-        {
-            var count = Count;
-
-            using (SuppressEvents())
-            {
-                foreach (var group in groups)
-                {
-                    Add(group);
-                }
-            }
-
-            if (Count != count)
-            {
-                Reset();
-            }
+                Title = title,
+                Name = "emoji",
+                StickerType = _type
+            };
         }
     }
 }

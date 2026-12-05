@@ -1298,7 +1298,7 @@ namespace Telegram.Controls.Messages
 
                 if (message.SenderBoostCount > 0 && !outgoing)
                 {
-                    if (title.Length > 0)
+                    if (title?.Length > 0)
                     {
                         title += " ";
                     }
@@ -2732,7 +2732,7 @@ namespace Telegram.Controls.Messages
 
             var owner = ItemsControl.ItemsControlFromItemContainer(selector) as ChatHistoryView;
 
-            var panel = owner?.ItemsPanelRoot as ItemsStackPanel;
+            var panel = owner?.ItemsStackPanel;
             if (panel == null)
             {
                 return 1;
@@ -3762,8 +3762,8 @@ namespace Telegram.Controls.Messages
 
         protected override Size MeasureOverride(Size availableSize)
         {
-            var availableWidth = Math.Min(availableSize.Width, Math.Min(double.IsNaN(Width) ? double.PositiveInfinity : Width, 420));
-            var availableHeight = Math.Min(availableSize.Height, Math.Min(double.IsNaN(Height) ? double.PositiveInfinity : Height, 420));
+            var availableWidth = Math.Min(availableSize.Width, Math.Min(double.IsNaN(Width) ? double.PositiveInfinity : Width, 432));
+            var availableHeight = Math.Min(availableSize.Height, Math.Min(double.IsNaN(Height) ? double.PositiveInfinity : Height, 432));
 
             var ttl = false;
             var caption = false;
@@ -3792,6 +3792,9 @@ namespace Telegram.Controls.Messages
                 ttl = animationMessage.IsSecret;
                 caption = animationMessage.Caption?.Text.Length > 0;
                 constraint = animationMessage.Animation;
+
+                availableWidth = Math.Min(availableWidth, 320);
+                availableHeight = Math.Min(availableHeight, 320);
             }
             else if (constraint is MessageInvoice invoiceMessage)
             {

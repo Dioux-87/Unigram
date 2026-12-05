@@ -19,24 +19,31 @@ using Windows.UI.Xaml.Media;
 
 namespace Telegram.Controls.Cells
 {
-    public sealed partial class SharedFileCell : Control
+    public sealed partial class SharedFileCell : SelectableFileButton
     {
         private MediaTabsViewModelBase _viewModel;
         private MessageWithOwner _message;
 
         private long _fileToken;
 
-        // Shown whenever the thumbnail isn't: the colored circle picked from the extension.
-        private Brush _placeholder;
+        private readonly AutomaticDragHelper _drag;
 
         public SharedFileCell()
         {
             DefaultStyleKey = typeof(SharedFileCell);
+            Click += Button_Click;
+            DragStarting += OnDragStarting;
+
+            _drag = new AutomaticDragHelper(this, true);
+            _drag.StartDetectingDrag();
         }
 
         #region InitializeComponent
 
-        private FileButton Button;
+        private FileButton Button => this;
+
+        private Grid LayoutRoot;
+        private Grid Icon;
         private TextBlock Title;
         private TextBlock TitleTrim;
         private TextBlock Subtitle;
@@ -44,12 +51,15 @@ namespace Telegram.Controls.Cells
 
         protected override void OnApplyTemplate()
         {
-            Button = GetTemplateChild(nameof(Button)) as FileButton;
+            base.OnApplyTemplate();
+
+            LayoutRoot = GetTemplateChild(nameof(LayoutRoot)) as Grid;
+            Icon = GetTemplateChild(nameof(Icon)) as Grid;
             Title = GetTemplateChild(nameof(Title)) as TextBlock;
             TitleTrim = GetTemplateChild(nameof(TitleTrim)) as TextBlock;
             Subtitle = GetTemplateChild(nameof(Subtitle)) as TextBlock;
 
-            Button.Click += Button_Click;
+            SetSelectionTarget(LayoutRoot, Icon, 48, 24);
 
             _templateApplied = true;
 
@@ -100,8 +110,6 @@ namespace Telegram.Controls.Cells
             {
                 return;
             }
-
-            _placeholder = UpdateEllipseBrush(data.FileName);
 
             if (string.IsNullOrEmpty(data.FileName))
             {
@@ -197,63 +205,14 @@ namespace Telegram.Controls.Cells
             }
         }
 
-        private Brush UpdateEllipseBrush(string name)
-        {
-            var brushes = new[]
-            {
-                BootStrapper.Current.Resources["Placeholder0Brush"],
-                BootStrapper.Current.Resources["Placeholder1Brush"],
-                BootStrapper.Current.Resources["Placeholder2Brush"],
-                BootStrapper.Current.Resources["Placeholder3Brush"]
-            };
-
-            if (name == null)
-            {
-                return brushes[0] as SolidColorBrush;
-            }
-
-            if (name.Length > 0)
-            {
-                int color;
-                if (name.EndsWith(".doc") || name.EndsWith(".txt") || name.EndsWith(".psd"))
-                {
-                    color = 0;
-                }
-                else if (name.EndsWith(".xls") || name.EndsWith(".csv"))
-                {
-                    color = 1;
-                }
-                else if (name.EndsWith(".pdf") || name.EndsWith(".ppt") || name.EndsWith(".key"))
-                {
-                    color = 2;
-                }
-                else if (name.EndsWith(".zip") || name.EndsWith(".rar") || name.EndsWith(".ai") || name.EndsWith(".mp3") || name.EndsWith(".mov") || name.EndsWith(".avi"))
-                {
-                    color = 3;
-                }
-                else
-                {
-                    int idx;
-                    var extension = (idx = name.LastIndexOf(".", StringComparison.Ordinal)) == -1 ? string.Empty : name.Substring(idx + 1);
-                    if (extension.Length != 0)
-                    {
-                        color = extension[0] % brushes.Length;
-                    }
-                    else
-                    {
-                        color = name[0] % brushes.Length;
-                    }
-                }
-
-                return brushes[color] as SolidColorBrush;
-            }
-
-            return brushes[0] as SolidColorBrush;
-        }
-
         private string UpdateTimeLabel(MessageWithOwner message)
         {
             return Formatter.BannedUntil(message.Date);
+        }
+
+        private void OnDragStarting(UIElement sender, DragStartingEventArgs args)
+        {
+            MessageHelper.DragStarting(sender, _message, args);
         }
 
         private async void Button_Click(object sender, RoutedEventArgs e)

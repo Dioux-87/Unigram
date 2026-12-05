@@ -312,6 +312,15 @@ namespace Telegram.Views
             }
 
             _footerShadow = new ThemeShadowEx(FooterShadow, Constants.BubbleElevation);
+
+            _sideIslands = new FrameworkElement[] { GiftIsland, FeedbackIsland, GigagroupInfoIsland };
+            _sideBackgrounds = new Border[] { GiftBackground, FeedbackBackground, GigagroupInfoBackground };
+            _sideShadows = new ThemeShadowEx[]
+            {
+                new ThemeShadowEx(GiftShadow, Constants.BubbleElevation),
+                new ThemeShadowEx(FeedbackShadow, Constants.BubbleElevation),
+                new ThemeShadowEx(GigagroupInfoShadow, Constants.BubbleElevation)
+            };
             _headerShadow = new ThemeShadowEx(HeaderShadow, Constants.BubbleElevation);
 
             UpdateIslands(AppSettings.Appearance.CornerRadius, AppSettings.IsAdaptiveWideEnabled);
@@ -573,6 +582,7 @@ namespace Telegram.Views
             _messages.Flush();
             _dust?.Stop();
             StopChecksHint();
+            CompleteSideButtons();
 
             // Ranges measured against rows this view is about to stop showing.
             _messagesShift.Clear();
@@ -742,7 +752,7 @@ namespace Telegram.Views
         {
             Messages.TrackMutation();
 
-            if (Messages.ItemsPanelRoot is not ItemsStackPanel panel)
+            if (Messages.ItemsStackPanel is not ItemsStackPanel panel)
             {
                 return;
             }
@@ -832,6 +842,11 @@ namespace Telegram.Views
 
             Bindings.Update();
             CheckChecksHint();
+
+            if (Parent is NavigationPage page)
+            {
+                page.ContentShown();
+            }
         }
 
         public void DisableScreenCapture()
@@ -852,7 +867,7 @@ namespace Telegram.Views
 
         public void Activate(DialogViewModel viewModel)
         {
-            Logger.Info($"ItemsPanelRoot.Children.Count: {Messages.ItemsPanelRoot?.Children.Count}");
+            Logger.Info($"ItemsStackPanel.Children.Count: {Messages.ItemsStackPanel?.Children.Count}");
             Logger.Info($"Items.Count: {Messages.Items.Count}");
 
             DataContext = _viewModel = viewModel;
@@ -1027,13 +1042,13 @@ namespace Telegram.Views
 
         private async void OnCollectionChanged(object sender, NotifyCollectionChangedEventArgs args)
         {
-            var panel = Messages.ItemsPanelRoot as ItemsStackPanel;
+            var panel = Messages.ItemsStackPanel;
             if (panel == null)
             {
                 // TODO: this happens in new bot topics
                 //Messages.UpdateLayout();
 
-                //panel = Messages.ItemsPanelRoot as ItemsStackPanel;
+                //panel = Messages.ItemsStackPanel;
 
                 //if (panel == null)
                 //{
@@ -1429,12 +1444,23 @@ namespace Telegram.Views
                 return;
             }
 
-            var visual = ElementComposition.GetElementVisual(control);
+            if (_scrimBackground != null)
+            {
+                _scrimBackground.ScrimSourceChanged -= Background_ScrimSourceChanged;
+                _scrimBackground.SizeChanged -= Background_SizeChanged;
+            }
 
-            var compositor = visual.Compositor;
+            control.IsScrimEnabled = true;
+            control.ScrimSourceChanged += Background_ScrimSourceChanged;
+            control.SizeChanged += Background_SizeChanged;
+            _scrimBackground = control;
 
-            var top = CreateScrim(visual, out _headerScrim, out CompositionLinearGradientBrush topMask);
-            var bottom = CreateScrim(visual, out _footerScrim, out CompositionLinearGradientBrush bottomMask);
+            var source = control.ScrimSource;
+
+            var compositor = source.Compositor;
+
+            var top = CreateScrim(source, out _headerScrim, out CompositionLinearGradientBrush topMask);
+            var bottom = CreateScrim(source, out _footerScrim, out CompositionLinearGradientBrush bottomMask);
 
             // The islands under the header are stacked by the panel through the Clipper's Offset.Y and
             // moved together by ClipperOuter's Translation, both in composition, where layout never
@@ -1444,9 +1470,13 @@ namespace Telegram.Views
             _headerScrimLayout.InsertScalar("Width", 0);
             _headerScrimLayout.InsertScalar("Stacked", 0);
             _headerScrimLayout.InsertScalar("Edge", 0);
+            _headerScrimLayout.InsertVector2("Source", Vector2.Zero);
 
-            var edge = compositor.CreateExpressionAnimation("p.Top + (p.Stacked > 0 ? outer.Translation.Y + clipper.Offset.Y : 0) + outset");
+            // With nothing stacked the edge is the header's, which the banner slides through its own
+            // Translation; ClipperOuter's Translation carries that share already.
+            var edge = compositor.CreateExpressionAnimation("p.Top + (p.Stacked > 0 ? outer.Translation.Y + clipper.Offset.Y : b.Banner) + outset");
             edge.SetReferenceParameter("p", _headerScrimLayout);
+            edge.SetReferenceParameter("b", _clipperTranslation);
             edge.SetReferenceParameter("outer", ElementComposition.GetElementVisual(ClipperOuter));
             edge.SetReferenceParameter("clipper", ElementComposition.GetElementVisual(Clipper));
             edge.SetScalarParameter("outset", ScrimOutset);
@@ -1454,15 +1484,18 @@ namespace Telegram.Views
             _headerScrimLayout.StartAnimation("Edge", edge);
 
             // The host sits where ClipperOuter starts, under the header: the sprite reaches up from
-            // there to the top of the chat, and down to the edge.
+            // there to the top of the chat, and down to the edge. While the banner slides, the header
+            // is drawn above the chat's top, over messages that render outside the list's bounds, so
+            // the sprite reaches up with it by the banner's share, b.Banner, which is never positive.
             top.RelativeSizeAdjustment = new Vector2(1, 0);
-            top.StartAnimation("Offset", CreateScrimAnimation(_headerScrimLayout, "Vector3(0, -p.Top, 0)"));
-            top.StartAnimation("Size", CreateScrimAnimation(_headerScrimLayout, "Vector2(0, p.Edge)"));
+            top.StartAnimation("Offset", CreateScrimAnimation(_headerScrimLayout, "Vector3(0, b.Banner - p.Top, 0)"));
+            top.StartAnimation("Size", CreateScrimAnimation(_headerScrimLayout, "Vector2(0, p.Edge - b.Banner)"));
 
-            _headerScrim.StartAnimation("SourceSize", CreateScrimAnimation(_headerScrimLayout, "Vector2(p.Width, p.Edge)"));
+            _headerScrim.StartAnimation("SourceOffset", CreateScrimAnimation(_headerScrimLayout, "Vector2(p.Source.X, p.Source.Y + b.Banner)"));
+            _headerScrim.StartAnimation("SourceSize", CreateScrimAnimation(_headerScrimLayout, "Vector2(p.Width, p.Edge - b.Banner)"));
 
-            topMask.StartAnimation("StartPoint", CreateScrimAnimation(_headerScrimLayout, "Vector2(0, p.Edge)"));
-            topMask.StartAnimation("EndPoint", CreateScrimAnimation(_headerScrimLayout, "Vector2(0, p.Edge - fade)"));
+            topMask.StartAnimation("StartPoint", CreateScrimAnimation(_headerScrimLayout, "Vector2(0, p.Edge - b.Banner)"));
+            topMask.StartAnimation("EndPoint", CreateScrimAnimation(_headerScrimLayout, "Vector2(0, p.Edge - b.Banner - fade)"));
 
             // The composer header takes its full height in layout as soon as it shows, and keeps it
             // until it has finished hiding, while the composer's visible top slides between the two.
@@ -1480,10 +1513,11 @@ namespace Telegram.Views
             ElementCompositionPreview.SetElementChildVisual(FooterScrim, bottom);
         }
 
-        private static ExpressionAnimation CreateScrimAnimation(CompositionPropertySet layout, string expression)
+        private ExpressionAnimation CreateScrimAnimation(CompositionPropertySet layout, string expression)
         {
             var animation = layout.Compositor.CreateExpressionAnimation(expression);
             animation.SetReferenceParameter("p", layout);
+            animation.SetReferenceParameter("b", _clipperTranslation);
             animation.SetScalarParameter("fade", ScrimFadeHeight);
             return animation;
         }
@@ -1498,14 +1532,31 @@ namespace Telegram.Views
         private CompositionVisualSurface _footerScrim;
         private CompositionPropertySet _footerScrimLayout;
 
-        // A live mirror of the chat background rather than a copy of its fill, so the gradient
-        // animation and the crossfade between wallpapers reach the scrim without being synced.
-        private static SpriteVisual CreateScrim(Visual background, out CompositionVisualSurface surface, out CompositionLinearGradientBrush mask)
+        private ChatBackgroundControl _scrimBackground;
+
+        private void Background_ScrimSourceChanged(object sender, EventArgs e)
         {
-            var compositor = background.Compositor;
+            var source = _scrimBackground.ScrimSource;
+
+            _headerScrim?.SourceVisual = source;
+            _footerScrim?.SourceVisual = source;
+        }
+
+        // The banner moves the background up by its height a layout pass after the chat has moved
+        // down, which resizes the background but not the chat.
+        private void Background_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            UpdateHeaderScrim();
+        }
+
+        // A live mirror of the background's ScrimSource rather than a copy of its fill, so the
+        // gradient animation and the crossfade between wallpapers reach the scrim without being synced.
+        private static SpriteVisual CreateScrim(Visual sourceVisual, out CompositionVisualSurface surface, out CompositionLinearGradientBrush mask)
+        {
+            var compositor = sourceVisual.Compositor;
 
             surface = compositor.CreateVisualSurface();
-            surface.SourceVisual = background;
+            surface.SourceVisual = sourceVisual;
 
             var source = compositor.CreateSurfaceBrush(surface);
             source.Stretch = CompositionStretch.Fill;
@@ -1543,9 +1594,18 @@ namespace Telegram.Views
 
             ViewModel.NavigationService.Window.CharacterReceived -= OnCharacterReceived;
 
+            if (_scrimBackground != null)
+            {
+                _scrimBackground.ScrimSourceChanged -= Background_ScrimSourceChanged;
+                _scrimBackground.SizeChanged -= Background_SizeChanged;
+                _scrimBackground = null;
+            }
+
             _forumViewModel?.SetChat(null);
 
             _updateThemeTask?.TrySetResult(true);
+
+            CompleteSideButtons();
 
             LeakTest(false);
         }
@@ -1946,7 +2006,7 @@ namespace Telegram.Views
                     return;
                 }
 
-                var panel = Messages.ItemsPanelRoot as ItemsStackPanel;
+                var panel = Messages.ItemsStackPanel;
                 if (panel == null)
                 {
                     return;
@@ -1989,7 +2049,7 @@ namespace Telegram.Views
                     return;
                 }
 
-                var panel = Messages.ItemsPanelRoot as ItemsStackPanel;
+                var panel = Messages.ItemsStackPanel;
                 if (panel == null)
                 {
                     return;
@@ -2905,6 +2965,11 @@ namespace Telegram.Views
                     }
                 }
 
+                // With the drawer's removal, so the footer shrinks and the scrim returns to its top
+                // in the same frame.
+                _footerScrimLayout?.StopAnimation("Inset");
+                _footerScrimLayout?.InsertScalar("Inset", 0);
+
                 UpdateTextAreaRadius();
             };
 
@@ -2928,8 +2993,17 @@ namespace Telegram.Views
             fade2.InsertKeyFrame(1, show ? 1 : 0);
             fade2.Duration = Constants.FastAnimation;
 
+            // The footer is the drawer's height for the whole animation, and the scrim follows the
+            // clip's top rather than the footer's.
+            var inset = textArea.Compositor.CreateScalarKeyFrameAnimation();
+            inset.InsertKeyFrame(0, show ? value : 0);
+            inset.InsertKeyFrame(1, show ? 0 : value);
+            inset.Duration = Constants.FastAnimation;
+
             rect.StartAnimation("Offset", animClip3);
             messages.StartAnimation("Offset", anim1);
+
+            _footerScrimLayout?.StartAnimation("Inset", inset);
 
             textMain.StartAnimation("Opacity", fade1);
 
@@ -4187,12 +4261,8 @@ namespace Telegram.Views
                     flyout.CreateFlyoutItem(ViewModel.CopyMessageLink, message, Strings.CopyLink, Icons.Link);
                 }
 
-                flyout.CreateFlyoutItem(MessageCopyMedia_Loaded, ViewModel.CopyMessageMedia, message, Strings.CopyImage, Icons.Image);
-
-                if (message.Content is not MessageAlbum)
-                {
-                    flyout.CreateFlyoutItem(MessageSaveMedia_Loaded, ViewModel.CopyMessagePath, message, Strings.CopyAsPath, Icons.CopyAsPath);
-                }
+                var files = new MessageFileActions(message, XamlRoot, ViewModel.StorageService);
+                files.CreateCopyItems(flyout);
 
                 if (quote != null)
                 {
@@ -4213,11 +4283,7 @@ namespace Telegram.Views
                 flyout.CreateFlyoutSeparator();
 
                 // Files
-                flyout.CreateFlyoutItem(MessageSaveAnimation_Loaded, ViewModel.SaveMessageAnimation, message, Strings.SaveToGIFs, Icons.Gif);
-                flyout.CreateFlyoutItem(MessageSaveSound_Loaded, ViewModel.SaveMessageNotificationSound, message, Strings.SaveForNotifications, Icons.MusicNote2);
-                flyout.CreateFlyoutItem(MessageSaveMediaAs_Loaded, ViewModel.SaveMessageMedia, message, Strings.SaveAs, Icons.SaveAs);
-                flyout.CreateFlyoutItem(MessageOpenMedia_Loaded, ViewModel.OpenMessageWith, message, Strings.OpenWith, Icons.OpenWith);
-                flyout.CreateFlyoutItem(MessageOpenFolder_Loaded, ViewModel.OpenMessageFolder, message, Strings.ShowInFolder, Icons.FolderOpen);
+                files.CreateFileItems(flyout);
 
                 // Contacts
                 flyout.CreateFlyoutItem(MessageAddContact_Loaded, ViewModel.AddToContacts, message, Strings.AddContactTitle, Icons.Person);
@@ -5152,29 +5218,6 @@ namespace Telegram.Views
             return false;
         }
 
-        private bool MessageCopyMedia_Loaded(MessageViewModel message)
-        {
-            if (message.SelfDestructType is not null || !message.CanBeSaved)
-            {
-                return false;
-            }
-
-            if (message.Content is MessagePhoto)
-            {
-                return true;
-            }
-            else if (message.Content is MessageInvoice invoice)
-            {
-                return invoice.ProductInfo.Photo != null;
-            }
-            else if (message.Content is MessageText text)
-            {
-                return text.LinkPreview != null && text.LinkPreview.HasPhoto();
-            }
-
-            return false;
-        }
-
         private bool MessageSelect_Loaded(MessageViewModel message)
         {
             if (ViewModel.Type == DialogType.EventLog || ViewModel.IsSavedMessagesTab || message.IsService)
@@ -5224,82 +5267,6 @@ namespace Telegram.Views
             return false;
         }
 
-        private bool MessageSaveMedia_Loaded(MessageViewModel message)
-        {
-            if (message.SelfDestructType is not null || !message.CanBeSaved)
-            {
-                return false;
-            }
-
-            if (message.Content is MessageAlbum album)
-            {
-                foreach (var item in album.Messages)
-                {
-                    var temp = item.GetFile();
-                    if (temp != null && !temp.Local.IsDownloadingCompleted)
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-            }
-
-            var file = message.GetFile();
-            if (file != null)
-            {
-                return file.Local.IsDownloadingCompleted;
-            }
-
-            return false;
-        }
-
-        private bool MessageSaveMediaAs_Loaded(MessageViewModel message)
-        {
-            if (message.SelfDestructType is not null || !message.CanBeSaved)
-            {
-                return false;
-            }
-
-            if (message.Content is MessageAlbum album)
-            {
-                foreach (var item in album.Messages)
-                {
-                    var temp = item.GetFile();
-                    if (temp != null && string.IsNullOrEmpty(temp.Remote.UniqueId))
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-            }
-
-            var file = message.GetFile();
-            if (file != null)
-            {
-                return !string.IsNullOrEmpty(file.Remote.UniqueId);
-            }
-
-            return false;
-        }
-
-        private bool MessageOpenMedia_Loaded(MessageViewModel message)
-        {
-            if (message.SelfDestructType is not null || !message.CanBeSaved)
-            {
-                return false;
-            }
-
-            return message.Content switch
-            {
-                MessageAudio audio => audio.Audio.AudioValue.Local.IsDownloadingCompleted,
-                MessageDocument document => document.Document.DocumentValue.Local.IsDownloadingCompleted,
-                MessageVideo video => video.Video.VideoValue.Local.IsDownloadingCompleted,
-                _ => false
-            };
-        }
-
         private bool MessageDownload_Loaded(MessageViewModel message)
         {
             if (message.SelfDestructType is not null || !message.CanBeSaved)
@@ -5314,77 +5281,6 @@ namespace Telegram.Views
                 MessageVideo video => video.Video.VideoValue.Local.CanBeDownloaded && !video.Video.VideoValue.Local.IsDownloadingActive && !video.Video.VideoValue.Local.IsDownloadingCompleted,
                 _ => false
             };
-        }
-
-        private bool MessageOpenFolder_Loaded(MessageViewModel message)
-        {
-            if (message.SelfDestructType is not null || !message.CanBeSaved)
-            {
-                return false;
-            }
-
-            return message.Content switch
-            {
-                MessagePhoto photo => ViewModel.StorageService.CheckAccessToFolder(photo.Photo.GetBig()?.Photo),
-                MessageAudio audio => ViewModel.StorageService.CheckAccessToFolder(audio.Audio.AudioValue),
-                MessageDocument document => ViewModel.StorageService.CheckAccessToFolder(document.Document.DocumentValue),
-                MessageVideo video => ViewModel.StorageService.CheckAccessToFolder(video.Video.VideoValue),
-                _ => false
-            };
-        }
-
-        private bool MessageSaveAnimation_Loaded(MessageViewModel message)
-        {
-            if (message.CanBeSaved is false)
-            {
-                return false;
-            }
-
-            if (message.Content is MessageText text)
-            {
-                return text.LinkPreview != null && text.LinkPreview.Type is LinkPreviewTypeAnimation;
-            }
-            else if (message.Content is MessageAnimation)
-            {
-                return true;
-            }
-
-            return false;
-        }
-
-        private bool MessageSaveSound_Loaded(MessageViewModel message)
-        {
-            if (message.CanBeSaved is false)
-            {
-                return false;
-            }
-
-            // TODO: max count
-            if (message.Content is MessageText text)
-            {
-                if (text.LinkPreview?.Type is LinkPreviewTypeAudio previewAudio)
-                {
-                    return previewAudio.Audio.Duration <= ViewModel.ClientService.Options.NotificationSoundDurationMax
-                        && previewAudio.Audio.AudioValue.Size <= ViewModel.ClientService.Options.NotificationSoundSizeMax;
-                }
-                else if (text.LinkPreview?.Type is LinkPreviewTypeVoiceNote previewVoiceNote)
-                {
-                    return previewVoiceNote.VoiceNote.Duration <= ViewModel.ClientService.Options.NotificationSoundDurationMax
-                        && previewVoiceNote.VoiceNote.Voice.Size <= ViewModel.ClientService.Options.NotificationSoundSizeMax;
-                }
-            }
-            else if (message.Content is MessageAudio audio)
-            {
-                return audio.Audio.Duration <= ViewModel.ClientService.Options.NotificationSoundDurationMax
-                    && audio.Audio.AudioValue.Size <= ViewModel.ClientService.Options.NotificationSoundSizeMax;
-            }
-            else if (message.Content is MessageVoiceNote voiceNote)
-            {
-                return voiceNote.VoiceNote.Duration <= ViewModel.ClientService.Options.NotificationSoundDurationMax
-                    && voiceNote.VoiceNote.Voice.Size <= ViewModel.ClientService.Options.NotificationSoundSizeMax;
-            }
-
-            return false;
         }
 
         private bool MessageCallAgain_Loaded(MessageViewModel message)
@@ -5659,6 +5555,10 @@ namespace Telegram.Views
 
         private void ContentPanel_SizeChanged(object sender, SizeChangedEventArgs e)
         {
+            // The chat is shorter by the banner while it shows, and starts lower by as much: the
+            // scrim's host moves against the background without changing its own size.
+            UpdateHeaderScrim();
+
             ListInline?.MaxHeight = Math.Min(320, Math.Max(e.NewSize.Height - 48, 0));
 
             ListAutocomplete.MaxHeight = Math.Min(320, Math.Max(e.NewSize.Height - 48, 0));
@@ -5672,7 +5572,7 @@ namespace Telegram.Views
         private void ItemsPanelRoot_Loading(FrameworkElement sender, object args)
         {
             sender.MaxWidth = AppSettings.IsAdaptiveWideEnabled ? 1024 : double.PositiveInfinity;
-            Messages.ApplyAnchor();
+            Messages.RegisterItemsStackPanel(sender as ItemsStackPanel);
         }
 
         private void ServiceMessage_Click(object sender, RoutedEventArgs e)
@@ -5916,6 +5816,8 @@ namespace Telegram.Views
                 ? Visibility.Visible
                 : Visibility.Collapsed;
 
+            UpdateSideButtons(FromPreview ? ChatFooterSideButtons.None : state.SideButtons, animated);
+
             if (FromPreview)
             {
                 ButtonAction.Visibility = Visibility.Collapsed;
@@ -6045,13 +5947,170 @@ namespace Telegram.Views
             TextArea.Visibility = Visibility.Collapsed;
         }
 
-        // The side buttons are laid over the bar, 48 wide, so the fill stops short of them.
-        private void UpdateAccentMargin()
+        // By index, from the right edge inwards. Nothing goes on the left: a search button there would
+        // repeat the header's.
+        private static readonly ChatFooterSideButtons[] SideButtonFlags =
         {
-            var left = ButtonFeedback.Visibility == Visibility.Visible ? 48 : 0;
-            var right = ButtonGift.Visibility == Visibility.Visible || ButtonGigagroupInfo.Visibility == Visibility.Visible ? 48 : 0;
+            ChatFooterSideButtons.Gift,
+            ChatFooterSideButtons.Direct,
+            ChatFooterSideButtons.GigagroupInfo
+        };
 
-            ButtonAction.AccentMargin = new Thickness(4 + left, 4, 4 + right, 4);
+        private const int SideButtonsDuration = 300;
+        private const double SideButtonSize = 48;
+
+        private FrameworkElement[] _sideIslands;
+        private Border[] _sideBackgrounds;
+        private ThemeShadowEx[] _sideShadows;
+
+        private readonly float[] _sideFrom = new float[3];
+        private readonly float[] _sideTo = new float[3];
+        private readonly float[] _sideValue = new float[3];
+
+        private double _sideSpacing = 8;
+        private int _sideStart;
+        private bool _sideAnimating;
+
+        // The side buttons are islands beside the bar, and the bar and the composer give up their width.
+        // A change eases every button's share at once, so the edge of the bar and the buttons move together.
+        private void UpdateSideButtons(ChatFooterSideButtons buttons, bool animated)
+        {
+            var changed = false;
+
+            for (int i = 0; i < _sideTo.Length; i++)
+            {
+                var to = (buttons & SideButtonFlags[i]) != 0 ? 1f : 0f;
+                if (to != _sideTo[i])
+                {
+                    _sideTo[i] = to;
+                    changed = true;
+                }
+            }
+
+            if (!changed)
+            {
+                return;
+            }
+            else if (!animated)
+            {
+                CompleteSideButtons();
+                return;
+            }
+
+            // From wherever an interrupted transition left them.
+            Array.Copy(_sideValue, _sideFrom, _sideValue.Length);
+            _sideStart = Environment.TickCount;
+
+            if (!_sideAnimating)
+            {
+                _sideAnimating = true;
+                CompositionTarget.Rendering += OnSideButtonsRendering;
+            }
+        }
+
+        private void CompleteSideButtons()
+        {
+            if (_sideAnimating)
+            {
+                _sideAnimating = false;
+                CompositionTarget.Rendering -= OnSideButtonsRendering;
+            }
+
+            Array.Copy(_sideTo, _sideValue, _sideTo.Length);
+            ApplySideButtons();
+        }
+
+        // Per frame rather than on the compositor: the width of the bar is layout, and the composer's
+        // text has to wrap to it.
+        private void OnSideButtonsRendering(object sender, object e)
+        {
+            var t = (Environment.TickCount - _sideStart) / (float)SideButtonsDuration;
+            if (t >= 1)
+            {
+                CompleteSideButtons();
+                return;
+            }
+
+            // Ease out quint.
+            var k = 1 - t;
+            var eased = 1 - k * k * k * k * k;
+
+            for (int i = 0; i < _sideValue.Length; i++)
+            {
+                _sideValue[i] = _sideFrom[i] + (_sideTo[i] - _sideFrom[i]) * eased;
+            }
+
+            ApplySideButtons();
+        }
+
+        private void ApplySideButtons()
+        {
+            var step = SideButtonSize + _sideSpacing;
+            var right = 0d;
+
+            for (int i = 0; i < _sideValue.Length; i++)
+            {
+                PlaceSideButton(i, right);
+                right += _sideValue[i] * step;
+            }
+
+            ChatFooter.Margin =
+                FooterShadow.Margin =
+                TextArea.Margin = new Thickness(0, 0, right, 0);
+        }
+
+        private void PlaceSideButton(int index, double offset)
+        {
+            var island = _sideIslands[index];
+            var value = _sideValue[index];
+
+            if (value <= 0)
+            {
+                island.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            island.Visibility = Visibility.Visible;
+            island.Margin = new Thickness(0, 0, offset, 0);
+
+            var scale = 0.4f + 0.6f * value;
+
+            var visual = ElementComposition.GetElementVisual(island);
+            visual.CenterPoint = new Vector3((float)SideButtonSize / 2);
+            visual.Scale = new Vector3(scale, scale, 1);
+            visual.Opacity = value;
+        }
+
+        // Docked, the buttons sit flush against the bar and share its surface.
+        private void UpdateSideButtonsIslands(bool merged)
+        {
+            _sideSpacing = merged ? 0 : 8;
+
+            foreach (var shadow in _sideShadows)
+            {
+                shadow.IsVisible = !merged;
+            }
+
+            ApplySideButtons();
+        }
+
+        private void UpdateSideButtonsRadius(double surface)
+        {
+            var radius = Math.Min(surface, SideButtonSize / 2);
+
+            GiftShadow.RadiusX = GiftShadow.RadiusY =
+                FeedbackShadow.RadiusX = FeedbackShadow.RadiusY =
+                GigagroupInfoShadow.RadiusX = GigagroupInfoShadow.RadiusY = radius;
+
+            foreach (var background in _sideBackgrounds)
+            {
+                background.CornerRadius = new CornerRadius(radius);
+            }
+
+            foreach (var shadow in _sideShadows)
+            {
+                shadow.Invalidate();
+            }
         }
 
         // The pill sits on the bar, which stays as its background and takes no clicks of its own.
@@ -7386,6 +7445,8 @@ namespace Telegram.Views
             ButtonAction.AccentRadius = pill;
             ButtonStart.CornerRadius = new CornerRadius(pill);
 
+            UpdateSideButtonsRadius(surface);
+
             // The quoted message is a strip, not a button, and a full radius would make it a pill. Its
             // left side carries the accent line, so it keeps a quote's 4 there.
             var reference = Math.Max(4, radius - 4);
@@ -7452,6 +7513,10 @@ namespace Telegram.Views
             var card = Math.Min(surface, 16);
             var button = new CornerRadius(Math.Max(4, radius - 4));
 
+            // For the 32 tall buttons on the cards: the card's radius less the inset, docked or not,
+            // where the header's 48 tall buttons would take 20 and turn them into an ellipse.
+            var compact = new CornerRadius(Math.Max(4, Math.Min(radius, 16) - 4));
+
             _islandMargin = merged ? 0 : 8;
             _islandSpacing = merged ? 0 : 4;
 
@@ -7478,6 +7543,12 @@ namespace Telegram.Views
                 ForumSidebarButton.CornerRadius =
                 HeaderMore.CornerRadius = button;
 
+            PinnedMessage.UpdateButtonRadius(compact);
+            ConnectedBot.UpdateButtonRadius(compact);
+            Sponsored.UpdateButtonRadius(compact);
+            ActionBar.UpdateButtonRadius(compact);
+            TranslateHeader.UpdateButtonRadius(compact);
+
             ClipperOuter.MaxWidth = width;
             ClipperOuter.LeadingSpacing = _islandSpacing;
             ClipperOuter.CardCornerRadius = card;
@@ -7487,9 +7558,8 @@ namespace Telegram.Views
             HeaderScrim.MaxWidth = width + 2 * margin;
             UpdateHeaderScrim();
 
-            // The tabs are 32 tall, like the cards: their button takes the card's radius less the inset,
-            // docked or not, where the header's 48 tall buttons would take 20 and turn it into an ellipse.
-            ForumNavigation.UpdateIslandRadius(card, Math.Max(4, Math.Min(radius, 16) - 4));
+            // The tabs are 32 tall, like the cards.
+            ForumNavigation.UpdateIslandRadius(card, compact.TopLeft);
 
             if (IsDocked(_forumDockedAt))
             {
@@ -7508,6 +7578,7 @@ namespace Telegram.Views
             FooterScrim.Margin = new Thickness(-margin, -ScrimOutset, -margin, -margin);
             UpdateFooterScrim();
             _footerShadow.IsVisible = !merged;
+            UpdateSideButtonsIslands(merged);
 
             InlinePanel.Margin = new Thickness(margin, 0, margin, -surface);
             InlineShadow.Margin = new Thickness(0, 0, 0, -surface);
@@ -7549,11 +7620,7 @@ namespace Telegram.Views
 
             UpdateUserStatus(chat, user);
 
-            ButtonFeedback.Visibility = Visibility.Collapsed;
-            ButtonGift.Visibility = Visibility.Collapsed;
             ButtonSuggest.Visibility = Visibility.Collapsed;
-            ButtonGigagroupInfo.Visibility = Visibility.Collapsed;
-            UpdateAccentMargin();
 
             if (fullInfo == null)
             {
@@ -7672,11 +7739,7 @@ namespace Telegram.Views
                 ViewModel.UpdateLastSeen(Locale.Declension(Strings.R.Members, group.MemberCount));
             }
 
-            ButtonFeedback.Visibility = Visibility.Collapsed;
-            ButtonGift.Visibility = Visibility.Collapsed;
             ButtonSuggest.Visibility = Visibility.Collapsed;
-            ButtonGigagroupInfo.Visibility = Visibility.Collapsed;
-            UpdateAccentMargin();
 
             if (fullInfo == null)
             {
@@ -7734,40 +7797,14 @@ namespace Telegram.Views
                 ViewModel.UpdateLastSeen(null as string);
             }
 
-            ButtonFeedback.Visibility = group.HasDirectMessagesGroup
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-
             ButtonSuggest.Visibility = group.IsDirectMessagesGroup
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-
-            ButtonGigagroupInfo.Visibility = group.IsBroadcastGroup && ViewModel.Type is DialogType.History or DialogType.Thread
                 ? Visibility.Visible
                 : Visibility.Collapsed;
 
             if (group.IsChannel)
             {
-                if (fullInfo == null)
-                {
-                    ButtonGift.Visibility = Visibility.Collapsed;
-                }
-                else
-                {
-                    ButtonGift.Visibility = fullInfo.CanSendGift
-                        ? Visibility.Visible
-                        : Visibility.Collapsed;
-                }
-
-                UpdateAccentMargin();
                 return;
             }
-            else
-            {
-                ButtonGift.Visibility = Visibility.Collapsed;
-            }
-
-            UpdateAccentMargin();
 
             UpdateComposerHeader(chat, ViewModel.ComposerHeader);
             UpdateChatPermissions(chat);
@@ -7815,7 +7852,7 @@ namespace Telegram.Views
             }
 
             _restrictsNewChatsCollapsed = !show;
-            RestrictsNewChats ??= FindName(nameof(RestrictsNewChats)) as MessageService;
+            RestrictsNewChats ??= FindName(nameof(RestrictsNewChats)) as Button;
 
             if (show)
             {
@@ -7911,7 +7948,7 @@ namespace Telegram.Views
                 var next = new Vector2(0, first ? 6 : 0);
                 var prev = selector.ActualSize;
 
-                var panel = Messages.ItemsPanelRoot as ItemsStackPanel;
+                var panel = Messages.ItemsStackPanel;
                 if (panel == null)
                 {
                     return;
@@ -8065,7 +8102,7 @@ namespace Telegram.Views
             }
 
             _restrictsNewChatsCollapsed = !show;
-            RestrictsNewChats ??= FindName(nameof(RestrictsNewChats)) as MessageService;
+            RestrictsNewChats ??= FindName(nameof(RestrictsNewChats)) as Button;
 
             if (show)
             {
@@ -8168,7 +8205,7 @@ namespace Telegram.Views
         // when ClipperOuter is shown, or the header's own when it is not.
         private void UpdateHeaderScrim()
         {
-            var background = FindBackgroundControl();
+            var background = _scrimBackground;
             if (_headerScrim == null || background == null)
             {
                 return;
@@ -8181,7 +8218,7 @@ namespace Telegram.Views
             _headerScrimLayout.InsertScalar("Width", HeaderScrim.ActualSize.X);
             _headerScrimLayout.InsertScalar("Stacked", ClipperOuter.Visibility == Visibility.Visible ? 1 : 0);
 
-            _headerScrim.SourceOffset = HeaderScrim.TransformToVector2(background) - new Vector2(0, top);
+            _headerScrimLayout.InsertVector2("Source", HeaderScrim.TransformToVector2(background) - new Vector2(0, top));
         }
 
         private void FooterScrim_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -9114,11 +9151,14 @@ namespace Telegram.Views
         }
 
         private bool _inlinePanelCollapsed = true;
+        private bool _inlinePanelPending;
         private int _inlinePanelTracker;
 
         private void InlinePanel_SizeChanged(object sender, SizeChangedEventArgs e)
         {
-            var show = e.NewSize.Height > TextAreaRadius;
+            // At rest the panel is as tall as the radius, which layout rounding can leave a pixel over:
+            // at 150% an odd radius is half a pixel, and reading that as content keeps the background up.
+            var show = e.NewSize.Height > TextAreaRadius + 1;
             var tracker = ++_inlinePanelTracker;
 
             var prev = e.PreviousSize.ToVector2();
@@ -9142,13 +9182,21 @@ namespace Telegram.Views
             if (_inlinePanelCollapsed == show)
             {
                 InlineBackground.Visibility = Visibility.Visible;
+                _inlinePanelPending = true;
+            }
 
+            // A size change during a transition voids that transition's completion, so the latest one
+            // finishes it: a background left visible here shows between the footer's side buttons.
+            if (_inlinePanelPending)
+            {
                 batch.Completed += (s, args) =>
                 {
                     if (_inlinePanelTracker != tracker)
                     {
                         return;
                     }
+
+                    _inlinePanelPending = false;
 
                     // Theme shadow for the inline panel must be added/removed manually when "visibility" changes
                     // Otherwise it's going to generate GPU artifacts on text box size changes.

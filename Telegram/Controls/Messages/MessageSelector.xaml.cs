@@ -30,6 +30,7 @@ using Windows.UI.Xaml;
 using Windows.UI.Xaml.Automation.Peers;
 using Windows.UI.Xaml.Automation.Provider;
 using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Controls.Primitives;
 using Windows.UI.Xaml.Hosting;
 using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Media;
@@ -168,9 +169,23 @@ namespace Telegram.Controls.Messages
         // node per message is what XAML walks on every frame while the list scrolls. Built when a
         // pointer first reaches the message instead: touch and pen enter before they press, and a
         // touchpad pan starts under a cursor that has already entered.
+        //
+        // The same moment configures the gesture for the message, on every entry: the container is
+        // reused for other messages, and a message is updated in place once its send succeeds.
         private void EnsureTracker()
         {
-            if (_trackerOwner != null || RootGrid == null || IsAlbumChild || !IsTrackerEnabled || !(AppSettings.SwipeToReply || AppSettings.SwipeToShare || AppSettings.SwipeToGoBack))
+            if (_trackerOwner != null)
+            {
+                // Not under a gesture: its bounds would move beneath it.
+                if (_message != null && !_interacting)
+                {
+                    UpdateSwipe(_message);
+                }
+
+                return;
+            }
+
+            if (RootGrid == null || IsAlbumChild || !IsTrackerEnabled || !(AppSettings.SwipeToReply || AppSettings.SwipeToShare || AppSettings.SwipeToGoBack))
             {
                 return;
             }
@@ -190,6 +205,12 @@ namespace Telegram.Controls.Messages
             ElementCompositionPreview.SetElementChildVisual(this, _container);
 
             _hitTest ??= ElementComposition.GetElementVisual(this);
+
+            if (_message != null)
+            {
+                UpdateSwipe(_message);
+            }
+
             ConfigureInteractionTracker();
 
             if (IsConnected)
@@ -370,10 +391,15 @@ namespace Telegram.Controls.Messages
             {
                 base.OnToggle();
 
-                CreateIcon();
-                UpdateIcon(IsChecked is true, true);
+                // _selected is what the early-outs compare against, so it has to describe what is
+                // drawn. The view model may decline the change (service messages) or not reach this
+                // container on the way back, and UpdateSelection then puts the check right.
+                _selected = IsChecked is true;
 
-                if (IsChecked is true)
+                CreateIcon();
+                UpdateIcon(_selected, true);
+
+                if (_selected)
                 {
                     message.Delegate.Select(message);
                 }
@@ -381,7 +407,35 @@ namespace Telegram.Controls.Messages
                 {
                     message.Delegate.Unselect(message, true);
                 }
+
+                UpdateSelection();
             }
+        }
+
+        // Space toggles the selector only while selecting messages; otherwise it clicks the media, once per press. An
+        // album item's selector holds its media directly rather than in a bubble.
+        protected override void OnKeyDown(KeyRoutedEventArgs e)
+        {
+            if (e.Key == VirtualKey.Space && !_selectionEnabled && e.OriginalSource == this)
+            {
+                var media = Content is MessageBubble bubble
+                    ? bubble.MediaTemplateRoot
+                    : Content as UIElement;
+
+                if (media is ButtonBase { IsEnabled: true } button
+                    && FrameworkElementAutomationPeer.CreatePeerForElement(button)?.GetPattern(PatternInterface.Invoke) is IInvokeProvider provider)
+                {
+                    if (!e.KeyStatus.WasKeyDown)
+                    {
+                        provider.Invoke();
+                    }
+
+                    e.Handled = true;
+                    return;
+                }
+            }
+
+            base.OnKeyDown(e);
         }
 
         // Swipe to reply, for a touch press; from PointerPressed only. Content that handles its presses calls it for the ones
@@ -538,18 +592,24 @@ namespace Telegram.Controls.Messages
         }
 
         private bool _selectionEnabled;
+        private bool _shifted;
 
         public void UpdateSelectionEnabled(bool value, bool animate)
         {
             if (_message is MessageViewModel message && _templateApplied)
             {
-                var selected = value && message.Delegate.SelectedItems.ContainsKey(message.Key);
-                if (selected == _selected && value == _selectionEnabled)
+                var selected = value && IsSelected(message);
+                var outgoing = (message.IsOutgoing && !message.IsChannelPost) || (message.IsSaved && message.ForwardInfo?.Source is { IsOutgoing: true });
+                var shifted = !outgoing && !IsAlbumChild;
+
+                // A reused container keeps the last message's shift, which only shows while selecting.
+                if (selected == _selected && value == _selectionEnabled && (!value || shifted == _shifted))
                 {
                     return;
                 }
 
                 _selectionEnabled = value;
+                _shifted = shifted;
 
                 _interactionSource?.PositionXSourceMode = value
                     ? InteractionSourceMode.Disabled
@@ -562,7 +622,6 @@ namespace Telegram.Controls.Messages
                 CreateIcon();
 
                 var presenter = ElementComposition.GetElementVisual(Presenter);
-                var outgoing = (message.IsOutgoing && !message.IsChannelPost) || (message.IsSaved && message.ForwardInfo?.Source is { IsOutgoing: true });
 
                 if (animate)
                 {
@@ -578,7 +637,7 @@ namespace Telegram.Controls.Messages
                         UpdateIconOffset(value, outgoing, true);
                     }
 
-                    if (!outgoing && !IsAlbumChild)
+                    if (shifted)
                     {
                         var offset = BootStrapper.Current.Compositor.CreateScalarKeyFrameAnimation();
                         offset.InsertKeyFrame(0, value ? 0 : 36);
@@ -602,7 +661,7 @@ namespace Telegram.Controls.Messages
                         UpdateIconOffset(value, outgoing, false);
                     }
 
-                    if (!outgoing && !IsAlbumChild)
+                    if (shifted)
                     {
                         presenter.Offset = new Vector3(value ? 36 : 0, 0, 0);
                     }
@@ -624,23 +683,7 @@ namespace Telegram.Controls.Messages
             var message = _message;
             if (message != null && _templateApplied)
             {
-                bool selected;
-                if (_selectionEnabled)
-                {
-                    if (message.Content is MessageAlbum album)
-                    {
-                        selected = album.Messages.All(x => message.Delegate.SelectedItems.ContainsKey(x.Key));
-                    }
-                    else
-                    {
-                        selected = message.Delegate.SelectedItems.ContainsKey(message.Key);
-                    }
-                }
-                else
-                {
-                    selected = false;
-                }
-
+                var selected = _selectionEnabled && IsSelected(message);
                 if (selected != _selected)
                 {
                     IsChecked = _selected = selected;
@@ -653,6 +696,33 @@ namespace Telegram.Controls.Messages
                     peer?.RaiseAutomationEvent(AutomationEvents.SelectionItemPatternOnElementSelected);
                 }
             }
+        }
+
+        // An album is selected when every item in it is: its own key aliases one item's, so testing
+        // it alone reads that one item's state as the album's.
+        private static bool IsSelected(MessageViewModel message)
+        {
+            var selectedItems = message.Delegate.SelectedItems;
+
+            if (message.Content is MessageAlbum album)
+            {
+                if (album.Messages.Count == 0)
+                {
+                    return false;
+                }
+
+                for (int i = 0; i < album.Messages.Count; i++)
+                {
+                    if (!selectedItems.ContainsKey(album.Messages[i].Key))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+
+            return selectedItems.ContainsKey(message.Key);
         }
 
         public void UpdateSelection(long messageId)
@@ -940,7 +1010,7 @@ namespace Telegram.Controls.Messages
                 && !(message.ClientService.TryGetSupergroup(chat, out var supergroup) && supergroup.IsDirectMessagesGroup);
         }
 
-        public void PrepareForItemOverride(MessageViewModel message, bool canReply)
+        private void UpdateSwipe(MessageViewModel message)
         {
             bool share = false;
             bool reply = false;
@@ -954,7 +1024,7 @@ namespace Telegram.Controls.Messages
                 // message that had already left it.
                 share = AppSettings.SwipeToShare && CanBeForwarded(message);
 
-                // canReply is deliberately not consulted: it is not reliable yet, and it
+                // The chat's reply state is deliberately not consulted: it is not reliable yet, and it
                 // is wrong in the costlier direction. Offering the gesture on the few
                 // messages that turn out not to accept a reply is a smaller failure than
                 // withholding it wherever the flag is wrong, which reads as the feature
@@ -984,23 +1054,6 @@ namespace Telegram.Controls.Messages
                 {
                     _tracker.Properties.InsertBoolean("CanReply", reply);
                     _tracker.MaxPosition = new Vector3(reply ? 72 : 0);
-                }
-
-                if (_tracker.Position.X != 0)
-                {
-                    _tracker.TryUpdatePosition(new Vector3());
-                }
-
-                try
-                {
-                    if (_visual != null && _visual.Offset.X != 0)
-                    {
-                        _visual.Offset = new Vector3();
-                    }
-                }
-                catch
-                {
-                    // ???
                 }
             }
 
