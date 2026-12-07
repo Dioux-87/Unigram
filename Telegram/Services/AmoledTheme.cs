@@ -12,6 +12,7 @@ using Windows.Storage;
 using Telegram.Common;
 using Telegram.Services.Settings;
 using Telegram.Storage;
+using Telegram.Td.Api;
 
 namespace Telegram.Services
 {
