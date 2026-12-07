@@ -61,7 +61,7 @@
                 </controls:HeaderedControl>
 
                 <controls:HeaderedControl Header="Traduzione"
-                                          Footer="Telegram conserva la formattazione dei messaggi ed &egrave; l'unico che non manda il testo altrove. Gli altri motori inviano il testo al rispettivo servizio e restituiscono solo testo semplice: in cambio funzionano anche quando i server Telegram non concedono la traduzione all'account.">
+                                          Footer="Telegram conserva la formattazione dei messaggi ed è l'unico che non manda il testo altrove. Gli altri motori inviano il testo al rispettivo servizio e restituiscono solo testo semplice: in cambio funzionano anche quando i server Telegram non concedono la traduzione all'account.">
                     <controls:SettingsButton Content="Motore di traduzione"
                                              Glyph="&#xE8C1;">
                         <controls:SettingsButton.Badge>
