@@ -210,14 +210,15 @@ jobs:
           .\Bootstrap.ps1 -Arch $platform -Target windows
           if ($LASTEXITCODE -ne 0) { throw "Bootstrap fallito." }
 
-      # Con skip_xaml il Bootstrap non gira: tdjson va comunque costruito, o la build non trova
-      # la libreria. Solo TDLib, non il XAML.
-      - name: Bootstrap TDLib (solo quando skip_xaml e' attivo)
+      # Con skip_xaml il Bootstrap non gira: tdjson e wallet_engine vanno comunque costruiti, o la
+      # build non li trova (il primo lo carica a runtime, il secondo e' un ProjectReference).
+      # Si salta solo il XAML, che e' l'unica cosa che la cache deve fornire.
+      - name: Bootstrap TDLib e wallet-engine (solo quando skip_xaml e' attivo)
         if: ${{ inputs.skip_xaml == true }}
         run: |
           $platform = "${{ inputs.platform || 'x64' }}"
-          .\Bootstrap.ps1 -Arch $platform -Target windows -SkipWalletEngine -SkipWinUI
-          if ($LASTEXITCODE -ne 0) { throw "Bootstrap (solo TDLib) fallito." }
+          .\Bootstrap.ps1 -Arch $platform -Target windows -SkipWinUI
+          if ($LASTEXITCODE -ne 0) { throw "Bootstrap (senza XAML) fallito." }
 
       - name: "Verifica che XAML esista (con skip_xaml la cache deve averlo)"
         run: |
@@ -238,14 +239,46 @@ jobs:
           "TELEGRAM_XAML=$(Split-Path $xaml -Parent)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       # --- La build vera -------------------------------------------------------
+      #
+      # -Xaml va passato per NOME, non con lo splatting di un array: "@xamlArgs" spacca
+      # l'array in argomenti posizionali, quindi "-Xaml" finisce legato al primo parametro
+      # che accetta una posizione (Identity, ValidateSet Bundle/Layout) e PowerShell si
+      # ferma con "The argument -Xaml does not belong to the set Bundle,Layout".
+      # Due rami espliciti: il parametro e' opzionale, quindi o lo si nomina o non c'e'.
       - name: Build portable (unpackaged)
         run: |
           $platform = "${{ inputs.platform || 'x64' }}"
           $config = "${{ inputs.configuration || 'Release' }}"
-          $xamlArgs = @()
-          if ($env:TELEGRAM_XAML) { $xamlArgs = @("-Xaml", $env:TELEGRAM_XAML) }
-          .\Build.WinUI.ps1 -Platform $platform -Configuration $config -Unpackaged @xamlArgs
+
+          if ($env:TELEGRAM_XAML) {
+            Write-Host "XAML passato a Build.WinUI.ps1: $env:TELEGRAM_XAML"
+            .\Build.WinUI.ps1 -Platform $platform -Configuration $config -Unpackaged -Xaml $env:TELEGRAM_XAML
+          }
+          else {
+            Write-Host "Nessun TELEGRAM_XAML: Build.WinUI.ps1 lo cerca da solo."
+            .\Build.WinUI.ps1 -Platform $platform -Configuration $config -Unpackaged
+          }
+
           if ($LASTEXITCODE -ne 0) { throw "Build.WinUI.ps1 fallito." }
+
+      # La publish grezza porta dietro i .lib e gli .exp dei nativi: centinaia di MB che a runtime
+      # non servono. Si tengono solo le estensioni che Windows carica.
+      - name: Alleggerisce la cartella (toglie .lib, .exp, .obj)
+        run: |
+          $publish = Get-ChildItem -Path "Telegram\bin\winui-unpackaged" -Recurse -Directory -Filter "publish" |
+                     Where-Object { Test-Path (Join-Path $_.FullName "Telegram.exe") } |
+                     Select-Object -First 1
+          if (-not $publish) { throw "Cartella publish non trovata." }
+
+          $keep = @('.exe','.dll','.winmd','.json','.pri','.pdb','.png','.jpg','.ico','.svg','.ttf','.otf','.txt','.xml')
+          $before = (Get-ChildItem -Path $publish.FullName -Recurse -File | Measure-Object -Property Length -Sum).Sum
+
+          Get-ChildItem -Path $publish.FullName -Recurse -File |
+            Where-Object { $keep -notcontains $_.Extension.ToLowerInvariant() } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+
+          $after = (Get-ChildItem -Path $publish.FullName -Recurse -File | Measure-Object -Property Length -Sum).Sum
+          Write-Host ("Prima {0:N1} MB, dopo {1:N1} MB" -f ($before/1MB), ($after/1MB))
 
       - name: Elenca quello che ne e' uscito
         run: |
