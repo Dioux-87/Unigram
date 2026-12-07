@@ -152,7 +152,7 @@ namespace Telegram.Services
                 "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={0}&dt=t",
                 Uri.EscapeDataString(language));
 
-            using var response = await PostAsync(url, text);
+            var response = await PostAsync(url, text);
             if (response == null)
             {
                 return null;
@@ -196,7 +196,7 @@ namespace Telegram.Services
         {
             var url = "https://translate.yandex.net/api/v1/tr.json/translate?srv=android&format=text";
 
-            using var response = await PostAsync(url, text, ("lang", language));
+            var response = await PostAsync(url, text, ("lang", language));
             if (response == null)
             {
                 return null;
