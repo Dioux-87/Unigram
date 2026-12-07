@@ -5,6 +5,7 @@
 // file LICENSE or copy at https://www.gnu.org/licenses/gpl-3.0.txt)
 //
 
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Telegram.Common;
 using Telegram.Controls;
@@ -14,6 +15,7 @@ using Telegram.Navigation.Services;
 using Telegram.Services;
 using Telegram.Services.Updates;
 using Telegram.Td.Api;
+using Telegram.Views.Popups;
 using Windows.UI.Xaml.Navigation;
 
 namespace Telegram.ViewModels.Settings
@@ -164,6 +166,53 @@ namespace Telegram.ViewModels.Settings
                 AppSettings.SaveEditHistory = value;
                 RaisePropertyChanged();
             }
+        }
+
+        // Ghost fork: motore di traduzione. EngineSender ricorda chi ha cambiato il valore, così
+        // cambiare motore da qui puo' applicarlo subito alla chat aperta senza riavviare l'app.
+        public int Engine
+        {
+            get => Settings.Translate.Provider;
+            set
+            {
+                if (Settings.Translate.Provider != value)
+                {
+                    Settings.Translate.Provider = value;
+                    RaisePropertyChanged();
+
+                    if (value != 0)
+                    {
+                        ShowEngineHint(value);
+                    }
+                }
+            }
+        }
+
+        public List<SettingsOptionItem<int>> EngineOptions { get; } = new()
+        {
+            new SettingsOptionItem<int>(0, "Telegram"),
+            new SettingsOptionItem<int>(1, "Google"),
+            new SettingsOptionItem<int>(2, "Yandex"),
+            new SettingsOptionItem<int>(3, "Microsoft"),
+        };
+
+        private void ShowEngineHint(int provider)
+        {
+            // Un motore esterno manda il testo fuori: va detto, una volta sola, quando lo si sceglie.
+            var name = provider switch
+            {
+                1 => "Google",
+                2 => "Yandex",
+                3 => "Microsoft",
+                _ => null
+            };
+
+            if (name == null)
+            {
+                return;
+            }
+
+            ShowToast(string.Format("Traduzione tramite {0}: il testo viene inviato a un servizio esterno.", name), ToastPopupIcon.Info);
         }
 
         public bool InstallBetaUpdates

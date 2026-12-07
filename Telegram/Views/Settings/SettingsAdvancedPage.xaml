@@ -60,6 +60,17 @@
                               Style="{StaticResource SettingsCheckBoxStyle}" />
                 </controls:HeaderedControl>
 
+                <controls:HeaderedControl Header="Traduzione"
+                                          Footer="Telegram conserva la formattazione dei messaggi ed &egrave; l'unico che non manda il testo altrove. Gli altri motori inviano il testo al rispettivo servizio e restituiscono solo testo semplice: in cambio funzionano anche quando i server Telegram non concedono la traduzione all'account.">
+                    <controls:SettingsButton Content="Motore di traduzione"
+                                             Glyph="&#xE8C1;">
+                        <controls:SettingsButton.Badge>
+                            <controls:SettingsComboBox ItemsSource="{x:Bind ViewModel.EngineOptions}"
+                                                       SelectedIndex="{x:Bind ViewModel.Engine, Mode=TwoWay}" />
+                        </controls:SettingsButton.Badge>
+                    </controls:SettingsButton>
+                </controls:HeaderedControl>
+
                 <controls:HeaderedControl Header="{CustomResource VersionAndUpdates}"
                                           Footer="{x:Bind ViewModel.UpdateFooter, Mode=OneWay}">
                     <controls:SettingsButton x:Name="Version"

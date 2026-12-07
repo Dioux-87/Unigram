@@ -53,6 +53,13 @@ namespace Telegram.Services
         /// </summary>
         public bool GhostAutoTranslateEnabled => Settings.Translate.Chats;
 
+        /// <summary>
+        /// Ghost fork: il motore scelto dall'utente. Telegram e' il default e conserva la
+        /// formattazione; gli altri tre mandano il testo a un servizio esterno e lo riportano
+        /// indietro come testo semplice.
+        /// </summary>
+        public TranslationProvider Provider => (TranslationProvider)Settings.Translate.Provider;
+
         private void Handle(UpdateMessageContent update)
         {
             if (_translations.TryRemove(new TranslatedKey(update.ChatId, update.MessageId), out _))
@@ -178,17 +185,48 @@ namespace Telegram.Services
 
         public Task<Object> TranslateAsync(string text, string toLanguage, string tone)
         {
-            return TranslateAsync(new FormattedText(text, null), toLanguage, tone);
+            return TranslateAsync(text.AsFormattedText(), toLanguage, tone);
         }
 
-        public Task<Object> TranslateAsync(FormattedText text, string toLanguage, string tone)
+        public async Task<Object> TranslateAsync(FormattedText text, string toLanguage, string tone)
         {
-            return ClientService.SendAsync(new TranslateText(text, toLanguage, tone));
+            // Ghost fork: con un motore esterno si prova quello per primo, e solo se non risponde
+            // si ripiega su Telegram. Cosi' impostare un motore non puo' rendere muta la
+            // traduzione quando il servizio e' irraggiungibile.
+            if (Provider != TranslationProvider.Telegram)
+            {
+                var translated = await TranslationEngine.TranslateAsync(Provider, text, toLanguage);
+                if (translated != null)
+                {
+                    return translated;
+                }
+
+                Logger.Warning("Translation engine " + Provider + " returned nothing, falling back to Telegram.");
+            }
+
+            return await ClientService.SendAsync(new TranslateText(text, toLanguage, tone));
         }
 
-        public Task<Object> TranslateAsync(long chatId, long messageId, string toLanguage, string tone)
+        public async Task<Object> TranslateAsync(long chatId, long messageId, string toLanguage, string tone)
         {
-            return ClientService.SendAsync(new TranslateMessageText(chatId, messageId, toLanguage, tone));
+            if (Provider != TranslationProvider.Telegram)
+            {
+                // Un motore esterno lavora sul testo, quindi il messaggio va prima richiesto:
+                // e' una richiesta in piu' rispetto a TranslateMessageText, che lo prende da solo.
+                var message = await ClientService.SendAsync(new GetMessage(chatId, messageId));
+                if (message is Message value && value.Content is MessageText content)
+                {
+                    var translated = await TranslationEngine.TranslateAsync(Provider, content.Text, toLanguage);
+                    if (translated != null)
+                    {
+                        return translated;
+                    }
+                }
+
+                Logger.Warning("Translation engine " + Provider + " returned nothing, falling back to Telegram.");
+            }
+
+            return await ClientService.SendAsync(new TranslateMessageText(chatId, messageId, toLanguage, tone));
         }
 
         private readonly ConcurrentDictionary<TranslatedKey, TranslatedMessage> _translations = new();
@@ -230,6 +268,26 @@ namespace Telegram.Services
             if (CanTranslateText(text, true))
             {
                 message.TranslatedText = new MessageTranslateResultPending();
+
+                // Ghost fork: se l'utente ha scelto un motore esterno, la bolla passa da li'.
+                // Stesso formato di risposta del ramo Telegram, cosi' chi disegna non cambia.
+                if (Provider != TranslationProvider.Telegram)
+                {
+                    _translations[key] = new TranslatedMessage(toLanguage, null);
+
+                    TranslateExternalAsync(text.AsFormattedText(), toLanguage, result =>
+                    {
+                        _translations[key] = new TranslatedMessage(toLanguage, result);
+
+                        if (message.TranslatedText is MessageTranslateResultPending)
+                        {
+                            message.TranslatedText = result;
+                            Aggregator.Publish(new UpdateMessageTranslatedText(message.ChatId, message.Id, result));
+                        }
+                    });
+
+                    return true;
+                }
 
                 Function function = message.Content is MessageRichMessage
                     ? new TranslateMessageRichMessage(message.ChatId, message.Id, toLanguage, string.Empty)
@@ -278,6 +336,26 @@ namespace Telegram.Services
 
             message.TranslatedText = null;
             return false;
+        }
+
+        /// <summary>
+        /// Ghost fork: versione con callback della traduzione esterna, per il ramo inline di
+        /// <see cref="Translate"/>. Ripiega sullo stesso handler del ramo Telegram quando il
+        /// motore non risponde, così la bolla non resta in "in corso" per sempre.
+        /// </summary>
+        private async void TranslateExternalAsync(FormattedText text, string toLanguage, Action<MessageTranslateResult> handler)
+        {
+            var translated = await TranslationEngine.TranslateAsync(Provider, text, toLanguage);
+
+            if (translated == null)
+            {
+                Logger.Warning("Translation engine " + Provider + " returned nothing inline, falling back to Telegram.");
+                handler(new MessageTranslateResultError());
+                return;
+            }
+
+            var merged = ClientEx.MergeEntities(translated, ClientEx.GetTextEntities(translated.Text));
+            handler(new MessageTranslateResultText(toLanguage, TextStyleRun.GetText(merged)));
         }
 
         public bool Summarize(MessageViewModel message, string toLanguage)

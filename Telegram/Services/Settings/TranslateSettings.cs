@@ -32,6 +32,16 @@ namespace Telegram.Services.Settings
             set => AddOrUpdateValue(ref _chats, "IsTranslateAllEnabled", value);
         }
 
+        // Ghost fork: motore di traduzione. 0 = Telegram (default), 1 = Google, 2 = Yandex,
+        // 3 = Microsoft. Il valore e' un intero e non l'enum perche' l'enum vive in
+        // Telegram.Services e i settings non lo conoscono.
+        private int? _provider;
+        public int Provider
+        {
+            get => _provider ??= GetValueOrDefault("TranslateProvider", 0);
+            set => AddOrUpdateValue(ref _provider, "TranslateProvider", value);
+        }
+
         private string _to;
         public string To
         {
