@@ -270,7 +270,10 @@ jobs:
                      Select-Object -First 1
           if (-not $publish) { throw "Cartella publish non trovata." }
 
-          $keep = @('.exe','.dll','.winmd','.json','.pri','.pdb','.png','.jpg','.ico','.svg','.ttf','.otf','.txt','.xml')
+          # .mui NON va tolto: sono le etichette localizzate di Microsoft.ui.xaml.dll. Il fork XAML le
+          # porta in <lang>\Microsoft.ui.xaml.dll.mui, e senza di esse l'app compila e si avvia ma muore
+          # (fail-fast, nessuna traccia nel log) alla prima stringa localizzata: cioè al login.
+          $keep = @('.exe','.dll','.winmd','.json','.pri','.pdb','.mui','.png','.jpg','.ico','.svg','.ttf','.otf','.txt','.xml')
           $before = (Get-ChildItem -Path $publish.FullName -Recurse -File | Measure-Object -Property Length -Sum).Sum
 
           Get-ChildItem -Path $publish.FullName -Recurse -File |
@@ -279,6 +282,13 @@ jobs:
 
           $after = (Get-ChildItem -Path $publish.FullName -Recurse -File | Measure-Object -Property Length -Sum).Sum
           Write-Host ("Prima {0:N1} MB, dopo {1:N1} MB" -f ($before/1MB), ($after/1MB))
+
+          # Le etichette localizzate devono essere ancora qui: senza, l'app si avvia e muore al login.
+          $mui = @(Get-ChildItem -Path $publish.FullName -Recurse -File -Filter "Microsoft.ui.xaml.dll.mui")
+          if ($mui.Count -eq 0) {
+            throw "Nessun Microsoft.ui.xaml.dll.mui in publish: senza le etichette localizzate l'app si avvia e si chiude alla prima stringa tradotta (al login). Controlla la lista di estensioni da tenere."
+          }
+          Write-Host ("Etichette localizzate tenute: {0} lingue" -f $mui.Count)
 
       - name: Elenca quello che ne e' uscito
         run: |
