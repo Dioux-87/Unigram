@@ -126,39 +126,39 @@ jobs:
 
       - name: Correggi i 3 punti di CommunityId (campo non ancora in TDLib)
         run: |
-          python - <<'PY'
-          import io, sys
+          $ErrorActionPreference = "Stop"
 
-          def patch(path, pairs):
-              with io.open(path, encoding="utf-8") as f:
-                  s = f.read()
-              for old, new in pairs:
-                  if old not in s:
-                      print("NON TROVATO in %s: %r" % (path, old[:60]))
-                      sys.exit(1)
-                  s = s.replace(old, new, 1)
-              with io.open(path, "w", encoding="utf-8", newline="\n") as f:
-                  f.write(s)
-              print("corretto", path)
+          function Patch([string]$path, [string]$old, [string]$replacement) {
+            $full = (Resolve-Path $path).Path
+            $text = [IO.File]::ReadAllText($full, [Text.Encoding]::UTF8)
+            if (-not $text.Contains($old)) { throw "Testo non trovato in $path" }
+            $text = $text.Replace($old, $replacement)
+            [IO.File]::WriteAllText($full, $text, (New-Object System.Text.UTF8Encoding($false)))
+            Write-Host "corretto $path"
+          }
 
-          patch("Telegram/Views/Users/UserEditPage.xaml.cs", [
-              ("CommunityPanel.UpdateCommunity(ViewModel.ClientService, new ChatTypePrivate(user.Id), fullInfo.CommunityId);",
-               "CommunityPanel.UpdateCommunity(ViewModel.ClientService, new ChatTypePrivate(user.Id), 0);"),
-          ])
+          Patch "Telegram/Views/Users/UserEditPage.xaml.cs" "fullInfo.CommunityId);" "0);"
 
-          patch("Telegram/ViewModels/Users/UserEditViewModel.cs", [
-              ("ClientService.TryGetCommunity(fullInfo.CommunityId, out Community community)",
-               "ClientService.TryGetCommunity(0, out Community community)"),
-              ("fullInfo.CommunityId != 0",
-               "false"),
-          ])
+          Patch "Telegram/ViewModels/Users/UserEditViewModel.cs" `
+                "ClientService.TryGetCommunity(fullInfo.CommunityId, out Community community)" `
+                "ClientService.TryGetCommunity(0, out Community community)"
 
-          patch("Telegram/Services/ClientService.cs", [
-              ("return fullInfo.BotVerification;",
-               "return fullInfo?.BotVerification;"),
-          ])
-          PY
-        shell: cmd
+          Patch "Telegram/ViewModels/Users/UserEditViewModel.cs" `
+                "fullInfo.CommunityId != 0" `
+                "false"
+
+          # Solo la riga 296, quella dentro il ramo privato: il testo identico compare anche
+          # nel ramo supergruppo, dove SupergroupFullInfo.BotVerification esiste benissimo.
+          $cs = (Resolve-Path "Telegram/Services/ClientService.cs").Path
+          $lines = [IO.File]::ReadAllLines($cs, [Text.Encoding]::UTF8)
+          if (-not $lines[295].Contains("return fullInfo.BotVerification;")) {
+            throw "La riga 296 di ClientService.cs non e' quella attesa: $($lines[295])"
+          }
+          $lines[295] = $lines[295].Replace("return fullInfo.BotVerification;", "return fullInfo?.BotVerification;")
+          [IO.File]::WriteAllLines($cs, $lines, (New-Object System.Text.UTF8Encoding($false)))
+          Write-Host "corretto ClientService.cs (riga 296)"
+
+          Write-Host "correzioni applicate"
 
       - name: Build TDLib (tdjson.dll) - puo' volerci molto la prima volta
         run: |
