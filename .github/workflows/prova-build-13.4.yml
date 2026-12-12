@@ -147,16 +147,21 @@ jobs:
                 "fullInfo.CommunityId != 0" `
                 "false"
 
-          # Solo la riga 296, quella dentro il ramo privato: il testo identico compare anche
-          # nel ramo supergruppo, dove SupergroupFullInfo.BotVerification esiste benissimo.
+          # Qui il testo identico compare due volte (ramo privato e ramo supergruppo): si tocca
+          # solo la prima, l'unica che il compilatore segnala, usando il nome del tipo come ancora.
           $cs = (Resolve-Path "Telegram/Services/ClientService.cs").Path
-          $lines = [IO.File]::ReadAllLines($cs, [Text.Encoding]::UTF8)
-          if (-not $lines[295].Contains("return fullInfo.BotVerification;")) {
-            throw "La riga 296 di ClientService.cs non e' quella attesa: $($lines[295])"
+          $text = [IO.File]::ReadAllText($cs, [Text.Encoding]::UTF8)
+          $anchor = "out UserFullInfo fullInfo))`r`n                {`r`n                    return fullInfo.BotVerification;"
+          if (-not $text.Contains($anchor)) {
+            $anchor = $anchor.Replace("`r`n", "`n")
           }
-          $lines[295] = $lines[295].Replace("return fullInfo.BotVerification;", "return fullInfo?.BotVerification;")
-          [IO.File]::WriteAllLines($cs, $lines, (New-Object System.Text.UTF8Encoding($false)))
-          Write-Host "corretto ClientService.cs (riga 296)"
+          if (-not $text.Contains($anchor)) {
+            throw "Ancora non trovata in ClientService.cs (GetBotVerificationAsync)."
+          }
+          $replacement = $anchor.Replace("return fullInfo.BotVerification;", "return fullInfo?.BotVerification;")
+          $text = $text.Replace($anchor, $replacement)
+          [IO.File]::WriteAllText($cs, $text, (New-Object System.Text.UTF8Encoding($false)))
+          Write-Host "corretto ClientService.cs"
 
           Write-Host "correzioni applicate"
 
