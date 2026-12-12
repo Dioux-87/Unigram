@@ -146,42 +146,53 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Applicazione patch Ghost read receipts fallita." }
       - name: Correggi i punti di CommunityId (campo non ancora in TDLib)
         run: |
-          $ErrorActionPreference = "Stop"
+          python - <<'PY'
+          import io, os, re, sys
 
-          # Sostituzione con conteggio esatto: se il file non e' quello che mi aspetto, si ferma
-          # subito invece di compilare per venti minuti e fallire.
-          function Patch([string]$path, [string]$old, [string]$new, [int]$expect = 1) {
-            $full = (Resolve-Path $path).Path
-            $text = [IO.File]::ReadAllText($full, [Text.Encoding]::UTF8)
-            $count = ([regex]::Matches($text, [regex]::Escape($old))).Count
-            if ($count -ne $expect) { throw "$path : attese $expect occorrenze, trovate $count" }
-            $text = $text.Replace($old, $new)
-            [IO.File]::WriteAllText($full, $text, (New-Object System.Text.UTF8Encoding($false)))
-            Write-Host "corretto $path"
-          }
+          def patch(path, da, a, volte=1):
+              if not os.path.exists(path):
+                  print("::error file=%s::File non trovato" % path); sys.exit(1)
+              with io.open(path, encoding="utf-8-sig", newline="") as f:
+                  text = f.read()
+              n = text.count(da)
+              if n != volte:
+                  print("::error file=%s::attese %d occorrenze, trovate %d" % (path, volte, n))
+                  sys.exit(1)
+              text = text.replace(da, a)
+              with io.open(path, "w", encoding="utf-8", newline="") as f:
+                  f.write(text)
+              print("OK   %s" % path)
 
-          # 1) pannello community nella modifica utente
-          Patch "Telegram/Views/Users/UserEditPage.xaml.cs" "fullInfo.CommunityId);" "0);"
+          patch("Telegram/Views/Users/UserEditPage.xaml.cs",
+                "fullInfo.CommunityId);", "0);")
 
-          # 2) e 3) apertura e uscita dalla community
-          Patch "Telegram/ViewModels/Users/UserEditViewModel.cs" `
-                "ClientService.TryGetCommunity(fullInfo.CommunityId, out Community community)" `
-                "ClientService.TryGetCommunity(0, out Community community)"
-          Patch "Telegram/ViewModels/Users/UserEditViewModel.cs" "fullInfo.CommunityId != 0" "false"
-          Patch "Telegram/ViewModels/Users/UserEditViewModel.cs" `
-                "CommunityHelper.RemoveAsync(ClientService, NavigationService, fullInfo.CommunityId, chat)" `
-                "CommunityHelper.RemoveAsync(ClientService, NavigationService, 0, chat)"
+          patch("Telegram/ViewModels/Users/UserEditViewModel.cs",
+                "ClientService.TryGetCommunity(fullInfo.CommunityId, out Community community)",
+                "ClientService.TryGetCommunity(0, out Community community)")
 
-          # 4) il punto segnalato dal compilatore: e' una variabile locale dentro TryGetCommunity,
-          #    non il valore di ritorno di GetBotVerificationAsync.
-          Patch "Telegram/Services/ClientService.cs" `
-                "communityId = userFull.CommunityId;" `
-                "communityId = 0; // campo non ancora presente in TDLib"
+          patch("Telegram/ViewModels/Users/UserEditViewModel.cs",
+                "fullInfo.CommunityId != 0", "false")
 
-          # controllo finale: nessun uso di CommunityId su UserFullInfo deve restare
-          $left = Select-String -Path "Telegram/Views/Users/UserEditPage.xaml.cs","Telegram/ViewModels/Users/UserEditViewModel.cs","Telegram/Services/ClientService.cs" -Pattern "fullInfo\.CommunityId"
-          if ($left) { $left | ForEach-Object { Write-Host $_ }; throw "Sono rimasti usi di fullInfo.CommunityId" }
-          Write-Host "correzioni applicate e verificate"
+          patch("Telegram/ViewModels/Users/UserEditViewModel.cs",
+                "CommunityHelper.RemoveAsync(ClientService, NavigationService, fullInfo.CommunityId, chat)",
+                "CommunityHelper.RemoveAsync(ClientService, NavigationService, 0, chat)")
+
+          patch("Telegram/Services/ClientService.cs",
+                "communityId = userFull.CommunityId;",
+                "communityId = 0; // campo non ancora presente in TDLib")
+
+          rimasti = []
+          for p in ["Telegram/Views/Users/UserEditPage.xaml.cs",
+                    "Telegram/ViewModels/Users/UserEditViewModel.cs",
+                    "Telegram/Services/ClientService.cs"]:
+              with io.open(p, encoding="utf-8-sig") as f:
+                  for i, l in enumerate(f, 1):
+                      if "fullInfo.CommunityId" in l:
+                          rimasti.append("%s:%d" % (p, i))
+          if rimasti:
+              print("::error::Sono rimasti usi di fullInfo.CommunityId: %s" % ", ".join(rimasti)); sys.exit(1)
+          print("correzioni applicate e verificate")
+          PY
 
       - name: Build TDLib (tdjson.dll) - puo' volerci molto la prima volta
         run: |
