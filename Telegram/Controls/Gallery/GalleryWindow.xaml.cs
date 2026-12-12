@@ -12,6 +12,7 @@ using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Telegram.Common;
 using Telegram.Controls.Media;
+using Telegram.Controls.RichEditor;
 using Telegram.Converters;
 using Telegram.Native;
 using Telegram.Navigation;
@@ -866,7 +867,7 @@ namespace Telegram.Controls.Gallery
         private void OnPreviewKeyDown(object sender, KeyRoutedEventArgs args)
         {
             var focused = FocusManagerEx.TryGetFocusedElement(XamlRoot);
-            if (focused is Slider or TextBox or RichEditBox)
+            if (focused is Slider or TextBox or RichEditorView)
             {
                 return;
             }
@@ -1376,6 +1377,17 @@ namespace Telegram.Controls.Gallery
             {
                 Window.TryEnterFullScreenMode();
             }
+        }
+
+        private void OpenStickers_Click(object sender, RoutedEventArgs e)
+        {
+            ViewModel?.OpenStickers();
+        }
+
+        private void EditMedia_Click(object sender, RoutedEventArgs e)
+        {
+            // A button pressed before the gallery closes is still released after, with no view model.
+            ViewModel?.Edit();
         }
 
         private void Recognize_Click(object sender, RoutedEventArgs e)

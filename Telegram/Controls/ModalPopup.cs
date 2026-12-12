@@ -806,7 +806,25 @@ namespace Telegram.Controls
             }
 
             SaveFocus();
-            MoveFocus();
+
+            try
+            {
+                MoveFocus();
+            }
+            catch
+            {
+                // XAML can run this layout pass from inside a focus change, and refuses to move
+                // focus again until it is over.
+                this.PostOnUIThread(MoveFocusIfOpen);
+            }
+        }
+
+        private void MoveFocusIfOpen()
+        {
+            if (_isOpen && !ContainsFocus())
+            {
+                MoveFocus();
+            }
         }
 
         /// <summary>
@@ -947,7 +965,7 @@ namespace Telegram.Controls
                 // A control that makes its own use of Enter keeps it.
                 var focused = FocusManagerEx.TryGetFocusedElement(XamlRoot);
                 if (DefaultButton == ModalPopupButton.Primary
-                    || focused is null or (not TextBox and not RichEditBox and not RichEditorView and not Button and not MenuFlyoutItem))
+                    || focused is null or (not TextBox and not RichEditorView and not Button and not MenuFlyoutItem))
                 {
                     InvokeButton(ModalPopupButton.Primary);
                     args.Handled = true;

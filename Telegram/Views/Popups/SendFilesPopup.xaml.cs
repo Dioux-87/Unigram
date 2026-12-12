@@ -339,8 +339,8 @@ namespace Telegram.Views.Popups
             SendHighQuality = AppSettings.SendLargePhotos;
 
             EmojiPanel.DataContext = EmojiDrawerViewModel.Create(viewModel.Session);
-            CaptionInput.CustomEmoji = CustomEmoji;
-            CaptionInput.ViewModel = viewModel;
+            CaptionInput.ClientService = viewModel.ClientService;
+            CaptionInput.ChatId = viewModel.Chat?.Id ?? 0;
 
             if (viewModel.ClientService.TryGetUserFull(viewModel.Chat, out UserFullInfo userFull))
             {
@@ -862,7 +862,7 @@ namespace Telegram.Views.Popups
             var deferral = e.GetDeferral();
             await Task.Yield();
 
-            var package = e.DataView;
+            var package = MessageHelper.GetDataView(e);
             deferral.Complete();
 
             await HandlePackageAsync(package);
@@ -1596,7 +1596,7 @@ namespace Telegram.Views.Popups
             }
 
             var focused = FocusManagerEx.TryGetFocusedElement(XamlRoot);
-            if (focused is TextBox or RichEditBox or RichEditorView or Button or MenuFlyoutItem)
+            if (focused is TextBox or RichEditorView or Button or MenuFlyoutItem)
             {
                 return;
             }
@@ -1607,7 +1607,7 @@ namespace Telegram.Views.Popups
 
         private void OnCharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs args)
         {
-            if (args.OriginalSource is TextBox or RichEditBox or RichEditorView or Button or MenuFlyoutItem)
+            if (args.OriginalSource is TextBox or RichEditorView or Button or MenuFlyoutItem)
             {
                 return;
             }

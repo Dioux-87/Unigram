@@ -112,6 +112,9 @@ namespace Telegram.Views.Settings
 
         private void OnPropertyChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
+            // A layout cycle set off by one of these settings leaves nothing else to tell which.
+            Logger.Info(e.PropertyName);
+
             if (e.PropertyName == nameof(ViewModel.FontSize) || e.PropertyName == nameof(ViewModel.BubbleRadius))
             {
                 Message1.UpdateMockup(false, true, true);
@@ -166,7 +169,7 @@ namespace Telegram.Views.Settings
         {
             if (args.ItemContainer == null)
             {
-                args.ItemContainer = new MultipleListViewItem(sender, false);
+                args.ItemContainer = new MultipleListViewItem(sender);
                 args.ItemContainer.Style = sender.ItemContainerStyle;
                 args.ItemContainer.ContentTemplate = sender.ItemTemplate;
                 args.ItemContainer.ContextRequested += Theme_ContextRequested;

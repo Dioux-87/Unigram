@@ -3702,7 +3702,7 @@ namespace Telegram.Views
             // come in AyuGram. La stessa impostazione della pagina Impostazioni > Avanzate.
             var ghostMode = new ToggleMenuFlyoutItem
             {
-                Text = "ModalitÃ  Fantasma",
+                Text = "Modalità Fantasma",
                 IsChecked = AppSettings.GhostMode
             };
 
@@ -3861,7 +3861,7 @@ namespace Telegram.Views
 
             item.Icon = MenuFlyoutHelper.CreateIcon(enabled ? Icons.GhostFilled : Icons.EyeOff);
 
-            ToastPopup.Show(XamlRoot, enabled ? "ModalitÃ  Fantasma attiva" : "ModalitÃ  Fantasma disattivata", enabled ? ToastPopupIcon.Success : ToastPopupIcon.Info);
+            ToastPopup.Show(XamlRoot, enabled ? "Modalità Fantasma attiva" : "Modalità Fantasma disattivata", enabled ? ToastPopupIcon.Success : ToastPopupIcon.Info);
         }
 
         private void MenuItemToggleLocalPremium(ToggleMenuFlyoutItem item)

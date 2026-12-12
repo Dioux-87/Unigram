@@ -15,6 +15,7 @@ using Telegram.Common;
 using Telegram.Controls;
 using Telegram.Controls.Cells;
 using Telegram.Controls.Drawers;
+using Telegram.Controls.Gifts;
 using Telegram.Controls.Media;
 using Telegram.Controls.RichEditor;
 using Telegram.Controls.Views;
@@ -124,6 +125,21 @@ namespace Telegram.Views.Popups
             AllowSecretChats = false,
             AllowSelf = true,
             CanPostMessages = true,
+            CanInviteUsers = false,
+            CanShareContact = false,
+            Mode = ChooseChatsMode.Chats,
+            ShowMessages = false
+        };
+
+        public static readonly ChooseChatsOptions GiftRecipients = new()
+        {
+            AllowChannelChats = false,
+            AllowGroupChats = false,
+            AllowBotChats = false,
+            AllowUserChats = true,
+            AllowSecretChats = false,
+            AllowSelf = false,
+            CanPostMessages = false,
             CanInviteUsers = false,
             CanShareContact = false,
             Mode = ChooseChatsMode.Chats,
@@ -1143,7 +1159,6 @@ namespace Telegram.Views.Popups
             PrimaryButtonText = Strings.Send;
             SecondaryButtonText = Strings.Close;
 
-            CaptionInput.CustomEmoji = CustomEmoji;
         }
 
         [Obsolete]
@@ -1416,6 +1431,81 @@ namespace Telegram.Views.Popups
             return popup.ViewModel.SelectedItems.FirstOrDefault();
         }
 
+        /// <summary>
+        /// Picks the user to send a gift to, with today's birthdays and the frequent contacts ahead of the other chats,
+        /// and the current user first of all if <paramref name="allowSelf"/>.
+        /// </summary>
+        public static async Task<Chat> PickGiftRecipientAsync(IClientService clientService, INavigationService navigationService, string title, bool allowSelf = false)
+        {
+            var options = ChooseChatsOptions.GiftRecipients;
+            var listed = new HashSet<long>();
+
+            Chat self = null;
+            if (allowSelf)
+            {
+                self = await clientService.GetChatFromMessageSenderAsync(clientService.MyId);
+            }
+
+            var birthdays = new List<Chat>();
+            var today = DateTime.Now;
+
+            // TDLib's close birthdays span a few days around today.
+            foreach (var item in clientService.CloseBirthdayUsers)
+            {
+                if (item.Birthdate.Day != today.Day || item.Birthdate.Month != today.Month)
+                {
+                    continue;
+                }
+
+                var chat = await clientService.GetChatFromMessageSenderAsync(new MessageSenderUser(item.UserId));
+                if (chat != null && options.Allow(clientService, chat) && listed.Add(chat.Id))
+                {
+                    birthdays.Add(chat);
+                }
+            }
+
+            var frequent = new List<Chat>();
+
+            // The header is not virtualized, hence the low limit.
+            var response = await clientService.SendAsync(new GetTopChats(new TopChatCategoryUsers(), 10));
+            if (response is Td.Api.Chats chats)
+            {
+                foreach (var chat in clientService.GetChats(chats.ChatIds))
+                {
+                    if (options.Allow(clientService, chat) && listed.Add(chat.Id))
+                    {
+                        frequent.Add(chat);
+                    }
+                }
+            }
+
+            var popup = Create(navigationService, title);
+
+            if (self == null && listed.Count == 0)
+            {
+                return await popup.PickSingleAsync(navigationService, options);
+            }
+
+            var header = new GiftRecipientsView(clientService, self, birthdays, frequent);
+
+            popup.ViewModel.HeaderChatIds = listed;
+            popup.Header = header;
+
+            header.RecipientClick += popup.OnRecipientClick;
+            var selected = await popup.PickSingleAsync(navigationService, options);
+            header.RecipientClick -= popup.OnRecipientClick;
+
+            return selected;
+        }
+
+        private async Task<Chat> PickSingleAsync(INavigationService navigationService, ChooseChatsOptions options)
+        {
+            var confirm = await PickAsync(navigationService.XamlRoot, Array.Empty<long>(), options, ListViewSelectionMode.None);
+            return confirm == ModalPopupResult.Primary
+                ? ViewModel.SelectedItems.FirstOrDefault()
+                : null;
+        }
+
         public static async Task<User> PickUserAsync(IClientService clientService, INavigationService navigationService, string title, bool contact)
         {
             return clientService.GetUser(await PickChatAsync(navigationService, title, contact ? ChooseChatsOptions.Contacts : new ChooseChatsOptions()
@@ -1654,7 +1744,7 @@ namespace Telegram.Views.Popups
         {
             if (args.ItemContainer == null)
             {
-                args.ItemContainer = new MultipleListViewItem(sender, false);
+                args.ItemContainer = new MultipleListViewItem(sender);
                 args.ItemContainer.Style = sender.ItemContainerStyle;
                 args.ItemContainer.ContentTemplate = sender.ItemTemplate;
             }
@@ -2015,6 +2105,11 @@ namespace Telegram.Views.Popups
             ItemClick(e.ClickedItem as Chat, true);
         }
 
+        private void OnRecipientClick(object sender, Chat chat)
+        {
+            ItemClick(chat, true);
+        }
+
         private async void ListView_ItemClick(object sender, ItemClickEventArgs e)
         {
             var item = e.ClickedItem;
@@ -2191,7 +2286,7 @@ namespace Telegram.Views.Popups
             }
 
             var focused = FocusManagerEx.TryGetFocusedElement(XamlRoot);
-            if (focused is TextBox or RichEditBox or RichEditorView or Button or MenuFlyoutItem)
+            if (focused is TextBox or RichEditorView or Button or MenuFlyoutItem)
             {
                 return;
             }
@@ -2205,7 +2300,7 @@ namespace Telegram.Views.Popups
 
         private void OnCharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs args)
         {
-            if (args.OriginalSource is TextBox or RichEditBox or RichEditorView or Button or MenuFlyoutItem)
+            if (args.OriginalSource is TextBox or RichEditorView or Button or MenuFlyoutItem)
             {
                 return;
             }

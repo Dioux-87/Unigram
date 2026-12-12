@@ -288,6 +288,15 @@ namespace Telegram.Controls.Chats
 
                 _anchorCount = 0;
                 _anchorAwaitsMutation = false;
+
+                if (_anchorReleased)
+                {
+                    // SizeChanged and LayoutUpdated handlers trim the history too, and the pass that
+                    // raised them has not consumed what they removed: only a pass that nothing
+                    // joined can put the edge back.
+                    InvalidateArrange();
+                    return;
+                }
             }
 
             if (_anchorReleased && !_anchorAwaitsMutation)
@@ -450,14 +459,35 @@ namespace Telegram.Controls.Chats
         {
             HasBeenScrolled = true;
             SetFollowingEnd(!IsReversed);
-            ScrollingHost?.TryChangeView(null, ScrollingHost.ScrollableHeight, null);
+
+            var jumped = RealizeRow(Items.Count - 1);
+            ScrollingHost?.TryChangeView(null, ScrollingHost.ScrollableHeight, null, jumped);
         }
 
         public void ScrollToTop()
         {
             HasBeenScrolled = true;
             SetFollowingEnd(IsReversed);
-            ScrollingHost?.TryChangeView(null, 0, null);
+
+            var jumped = RealizeRow(0);
+            ScrollingHost?.TryChangeView(null, 0, null, jumped);
+        }
+
+        private bool RealizeRow(int index)
+        {
+            // The cache range is -1 from a reset until the layout that follows it.
+            ScrollingHost?.UpdateLayout();
+
+            var panel = _itemsPanelRoot;
+            if (panel == null || index < 0 || index >= Items.Count || (index >= panel.FirstCacheIndex && index <= panel.LastCacheIndex))
+            {
+                return false;
+            }
+
+            // ScrollIntoView only queues the scroll, and ScrollableHeight is an estimate until the row is realized.
+            ScrollIntoView(Items[index]);
+            panel.UpdateLayout();
+            return true;
         }
 
         public bool IsSuspended => !_raiseViewChanged;
@@ -710,16 +740,25 @@ namespace Telegram.Controls.Chats
         {
             Suspend(false);
 
-            var scrollViewer = ScrollingHost;
+            ScrollViewer scrollViewer = null;
             var handler = Delegate;
 
-            if (scrollViewer == null || handler == null)
+            if (handler == null)
+            {
+                Logger.Debug("Delegate == null");
+                goto Exit;
+            }
+
+            // Waits for the panel of a list not laid out yet, which has no scroll viewer until then either.
+            await ScrollIntoViewAsync(item, direction, true);
+
+            scrollViewer = ScrollingHost;
+
+            if (scrollViewer == null)
             {
                 Logger.Debug("ScrollingHost == null");
                 goto Exit;
             }
-
-            await ScrollIntoViewAsync(item, direction, true);
 
             var selectorItem = handler.ContainerFromItem(item.Key);
             if (selectorItem == null)
