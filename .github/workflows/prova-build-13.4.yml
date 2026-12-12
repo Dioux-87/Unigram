@@ -81,17 +81,23 @@ jobs:
           "@ | Set-Content -Path Telegram\Constants.Secret.cs -Encoding UTF8
 
       - name: Importa certificato personale nel runner
+        env:
+          CERT_BASE64: ${{ secrets.SIGNING_CERT_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
         run: |
-          $pfx = "Telegram_TemporaryKey.pfx"
-          if (-not (Test-Path $pfx)) { throw "Certificato di test assente." }
-          $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Importable | `
-                   [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::PersistKeySet | `
-                   [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::MachineKeySet
-          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2((Resolve-Path $pfx).Path, "", $flags)
-          $store = New-Object System.Security.Cryptography.X509Certificates.X509Store("My", "CurrentUser")
-          $store.Open("ReadWrite"); $store.Add($cert); $store.Close()
-          Write-Host "Certificato importato: $($cert.Thumbprint)"
-          "SIGNING_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ([string]::IsNullOrWhiteSpace($env:CERT_BASE64) -or [string]::IsNullOrWhiteSpace($env:CERT_PASSWORD)) {
+            Write-Host "Secrets di firma assenti: la build Debug usa la configurazione originale."
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "private-signing.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT_BASE64))
+            $password = ConvertTo-SecureString $env:CERT_PASSWORD -AsPlainText -Force
+            $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password -ErrorAction Stop
+            "SIGNING_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          } finally {
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Aggiorna TDLib alla versione richiesta da 13.4
         run: |
