@@ -145,6 +145,7 @@ jobs:
           git -C Libraries/tdlib apply ../tdjson/ghost-read-receipts.patch
           if ($LASTEXITCODE -ne 0) { throw "Applicazione patch Ghost read receipts fallita." }
       - name: Correggi i punti di CommunityId (campo non ancora in TDLib)
+        shell: bash
         run: |
           python - <<'PY'
           import io, os, re, sys
