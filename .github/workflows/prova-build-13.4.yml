@@ -1,0 +1,207 @@
+name: Prova build 13.4
+
+# Prova temporanea: corregge i 3 punti che la 13.4 ufficiale ha scritto per un TDLib
+# non ancora pubblicato (UserFullInfo.CommunityId) e poi compila Debug x64.
+# Non tocca develop: lavora su una copia e carica il risultato come artifact.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VCPKG_BASELINE: "c3867e714dd3a51c272826eea77267876517ed99"
+  DOTNET_VERSION: "10.0.x"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    name: Build Debug x64
+
+    steps:
+      - name: Checkout Unigram (ricorsivo, con submodule TDLib)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Setup MSBuild (Visual Studio sul runner)
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Setup Rust (serve per i widget con engine JS)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verifica tool nativi (CMake, PHP, vcpkg di VS)
+        run: |
+          Write-Host "=== msbuild ==="; msbuild -version
+          Write-Host "=== rustc ==="; rustc --version; cargo --version
+          Write-Host "=== cmake ==="; cmake --version
+          Write-Host "=== php ==="; php --version
+
+      - name: Checkout vcpkg COMPLETO (non shallow!) accanto al repo
+        run: |
+          git clone https://github.com/microsoft/vcpkg.git "$env:GITHUB_WORKSPACE\..\vcpkg"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "vcpkg clonato"
+
+      - name: Cache vcpkg_installed + NuGet + Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ github.workspace }}\..\vcpkg\installed
+            ${{ github.workspace }}\..\vcpkg\buildtrees
+            ~\AppData\Local\NuGet\Cache
+            ~\.nuget\packages
+            ~\.cargo\registry
+          key: vcpkg-${{ env.VCPKG_BASELINE }}-${{ hashFiles('vcpkg.json') }}-debug-x64
+          restore-keys: |
+            vcpkg-${{ env.VCPKG_BASELINE }}-${{ hashFiles('vcpkg.json') }}-
+
+      - name: Crea Telegram/Constants.Secret.cs dai Secrets
+        run: |
+          $apiId = "${{ secrets.TELEGRAM_API_ID }}"
+          $apiHash = "${{ secrets.TELEGRAM_API_HASH }}"
+          if (-not $apiId -or -not $apiHash) { throw "Mancano TELEGRAM_API_ID / TELEGRAM_API_HASH nei Secrets." }
+          @"
+          namespace Telegram
+          {
+              public static partial class Constants
+              {
+                  public const int ApiId = $apiId;
+                  public const string ApiHash = "$apiHash";
+              }
+          }
+          "@ | Set-Content -Path Telegram\Constants.Secret.cs -Encoding UTF8
+
+      - name: Importa certificato personale nel runner
+        run: |
+          $pfx = "Telegram_TemporaryKey.pfx"
+          if (-not (Test-Path $pfx)) { throw "Certificato di test assente." }
+          $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Importable | `
+                   [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::PersistKeySet | `
+                   [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::MachineKeySet
+          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2((Resolve-Path $pfx).Path, "", $flags)
+          $store = New-Object System.Security.Cryptography.X509Certificates.X509Store("My", "CurrentUser")
+          $store.Open("ReadWrite"); $store.Add($cert); $store.Close()
+          Write-Host "Certificato importato: $($cert.Thumbprint)"
+          "SIGNING_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Aggiorna TDLib alla versione richiesta da 13.4
+        run: |
+          $sha = "93172ce6bb17c9af08f74122bea92123849eb8b3"
+          git -C Libraries/tdlib remote set-url origin https://github.com/tdlib/td.git
+          git -C Libraries/tdlib fetch --depth 1 origin $sha
+          if ($LASTEXITCODE -ne 0) { throw "Download del TDLib aggiornato fallito." }
+          git -C Libraries/tdlib checkout --detach $sha
+          if ($LASTEXITCODE -ne 0) { throw "Checkout del TDLib aggiornato fallito." }
+          git -C Libraries/tdlib log -1 --oneline
+
+      - name: Applica patch TDLib richiesta da Unigram
+        run: |
+          git -C Libraries/tdlib apply --check ../tdjson/tdjson.patch
+          if ($LASTEXITCODE -ne 0) { throw "La patch TDLib non e' applicabile: compilazione interrotta." }
+          git -C Libraries/tdlib apply ../tdjson/tdjson.patch
+          if ($LASTEXITCODE -ne 0) { throw "Applicazione patch TDLib fallita." }
+          git -C Libraries/tdlib apply --check ../tdjson/ghost-offline.patch
+          if ($LASTEXITCODE -ne 0) { throw "Patch Ghost offline non applicabile." }
+          git -C Libraries/tdlib apply ../tdjson/ghost-offline.patch
+          if ($LASTEXITCODE -ne 0) { throw "Applicazione patch Ghost offline fallita." }
+          git -C Libraries/tdlib apply --check ../tdjson/ghost-read-receipts.patch
+          if ($LASTEXITCODE -ne 0) { throw "Patch Ghost read receipts non applicabile." }
+          git -C Libraries/tdlib apply ../tdjson/ghost-read-receipts.patch
+          if ($LASTEXITCODE -ne 0) { throw "Applicazione Ghost read receipts fallita." }
+
+      - name: Correggi i 3 punti di CommunityId (campo non ancora in TDLib)
+        run: |
+          python - <<'PY'
+          import io, sys
+
+          def patch(path, pairs):
+              with io.open(path, encoding="utf-8") as f:
+                  s = f.read()
+              for old, new in pairs:
+                  if old not in s:
+                      print("NON TROVATO in %s: %r" % (path, old[:60]))
+                      sys.exit(1)
+                  s = s.replace(old, new, 1)
+              with io.open(path, "w", encoding="utf-8", newline="\n") as f:
+                  f.write(s)
+              print("corretto", path)
+
+          patch("Telegram/Views/Users/UserEditPage.xaml.cs", [
+              ("CommunityPanel.UpdateCommunity(ViewModel.ClientService, new ChatTypePrivate(user.Id), fullInfo.CommunityId);",
+               "CommunityPanel.UpdateCommunity(ViewModel.ClientService, new ChatTypePrivate(user.Id), 0);"),
+          ])
+
+          patch("Telegram/ViewModels/Users/UserEditViewModel.cs", [
+              ("ClientService.TryGetCommunity(fullInfo.CommunityId, out Community community)",
+               "ClientService.TryGetCommunity(0, out Community community)"),
+              ("fullInfo.CommunityId != 0",
+               "false"),
+          ])
+
+          patch("Telegram/Services/ClientService.cs", [
+              ("return fullInfo.BotVerification;",
+               "return fullInfo?.BotVerification;"),
+          ])
+          PY
+        shell: cmd
+
+      - name: Build TDLib (tdjson.dll) - puo' volerci molto la prima volta
+        run: |
+          cd Libraries\tdjson
+          powershell -ExecutionPolicy ByPass -File .\build.ps1 -arch x64
+
+      - name: Compila wallet-engine
+        run: |
+          $target = "x86_64-pc-windows-msvc"
+          $source = "$env:RUNNER_TEMP\wallet-engine"
+          git clone https://github.com/i582/wallet-engine.git $source
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cd $source
+          git checkout 88df18f89229e1dd6da624ada8fef66906211830
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup target add $target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked -p wallet-engine --lib --target $target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $destination = "$env:GITHUB_WORKSPACE\Libraries\wallet-engine\x64"
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          Copy-Item "target\$target\release\wallet_engine.dll" $destination -ErrorAction Stop
+
+      - name: Precompila il componente Rust
+        run: |
+          $target = "x86_64-pc-windows-msvc"
+          cd Libraries\nova-safe
+          rustup target add $target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo rustc --release --locked --package nova_embed_ffi --lib --crate-type staticlib --target $target --target-dir target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Restore + Build (Debug x64)
+        env:
+          _CL_: /FS /wd4146
+        run: |
+          $signing = @()
+          if ($env:SIGNING_THUMBPRINT) {
+            $signing = @("/p:PackageCertificateKeyFile=", "/p:PackageCertificateThumbprint=$env:SIGNING_THUMBPRINT")
+          }
+          msbuild Telegram.slnx /restore /t:Build /p:RestorePackagesConfig=true /p:Configuration=Debug /p:Platform=x64 /p:BuildInParallel=false /p:MultiProcessorCompilation=false /m:1 /v:m /nologo @signing
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload artifact (output build)
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: Prova-13.4-Debug-x64
+          path: |
+            Telegram/bin/**/Debug/**/*.exe
+            Telegram/bin/**/Debug/**/*.dll
+          if-no-files-found: warn
