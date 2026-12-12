@@ -1,0 +1,317 @@
+# Build Unigram PORTABLE (senza installazione) su GitHub Actions
+# ---------------------------------------------------------------
+# Workflow separato da build.yml, di proposito: quello compila il flavour UWP e produce
+# l'MSIX, e continua a funzionare esattamente come prima. Questo compila il flavour WinUI
+# in modalita' unpackaged, che e' un altro progetto (Telegram.WinUI.slnx) e un altro giro
+# di build.
+#
+# Cosa ottieni:
+#  - una cartella da scompattare e avviare, senza certificato e senza installazione
+#  - uno zip con manifest.json (nomi, dimensioni, sha256), che e' quello che
+#    Build.WinUI.ps1 produce gia' per l'updater
+#
+# Cosa serve sapere prima di lanciarlo:
+#  1. La prima esecuzione compila Microsoft.ui.xaml.dll dal fork UnigramDev: ~40 minuti,
+#     e senza quel passaggio l'app si avvia con una finestra vuota, senza testo.
+#  2. Bootstrap.ps1 pretende componenti di Visual Studio che sul runner potrebbero
+#     mancare (C++ Clang, Windows 11 SDK 26100). Se mancano, lo step fallisce e lo dice.
+#  3. La cache di XAML e di vcpkg e' quello che rende veloci le esecuzioni successive:
+#     senza, sono 40 minuti ogni volta.
+#
+# Prerequisiti nel TUO fork (una sola volta):
+#  - Settings > Secrets and variables > Actions
+#      TELEGRAM_API_ID     (da https://my.telegram.org/apps)
+#      TELEGRAM_API_HASH
+#    Senza, la build compila ma l'app non puo' fare login.
+#  - Nessun certificato: qui non si firma niente.
+
+name: Build Unigram Portable
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: "Configurazione"
+        required: true
+        default: "Release"
+        type: choice
+        options:
+          - Release
+          - Debug
+      platform:
+        description: "Architettura"
+        required: true
+        default: "x64"
+        type: choice
+        options:
+          - x64
+          - ARM64
+      skip_xaml:
+        description: "Salta la compilazione di XAML (solo se la cache c'e' gia': fallisce se manca)"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  VCPKG_BASELINE: "c3867e714dd3a51c272826eea77267876517ed99"
+  DOTNET_VERSION: "10.0.x"
+
+jobs:
+  portable:
+    name: Portable ${{ inputs.configuration || 'Release' }} ${{ inputs.platform || 'x64' }}
+    runs-on: windows-latest
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout Unigram (ricorsivo, con submodule TDLib)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Setup MSBuild (Visual Studio sul runner)
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      # --- Il controllo che vale la pena fare subito ---------------------------
+      # Bootstrap.ps1 esige componenti specifici di Visual Studio. Chiederglielo
+      # prima di compilare qualsiasi cosa trasforma un errore a meta' build (dopo
+      # 40 minuti) in un errore al primo minuto, con l'elenco di cosa manca.
+      - name: Verifica componenti di Visual Studio richiesti da Bootstrap
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) { throw "vswhere.exe non trovato: nessun Visual Studio sul runner." }
+
+          $vs = & $vswhere -latest -prerelease -products * -requires Microsoft.Component.MSBuild -property installationPath | Select-Object -First 1
+          Write-Host "Visual Studio: $vs"
+
+          $components = [ordered]@{
+            "Microsoft.VisualStudio.Workload.ManagedDesktop"      = ".NET desktop development"
+            "Microsoft.VisualStudio.Workload.NativeDesktop"       = "Desktop development with C++"
+            "Microsoft.VisualStudio.Workload.Universal"           = "Universal Windows Platform development"
+            "Microsoft.VisualStudio.Component.VC.Llvm.Clang"      = "C++ Clang Compiler for Windows"
+            "Microsoft.VisualStudio.Component.Windows11SDK.26100" = "Windows 11 SDK 10.0.26100.0"
+          }
+
+          $missing = @()
+          foreach ($id in $components.Keys) {
+            $instances = @(& $vswhere -prerelease -products * -requires $id -property installationPath)
+            if ($instances -notcontains $vs) { $missing += "$($components[$id]) [$id]" }
+          }
+
+          if ($missing.Count -gt 0) {
+            Write-Host "::warning::Componenti mancanti sul runner: $($missing -join '; ')"
+            Write-Host "Bootstrap.ps1 li pretende e si fermera'. Non li installo io: se compaiono qui,"
+            Write-Host "la strada e' compilare la portable in locale una volta sola, oppure usare un runner"
+            Write-Host "self-hosted con Visual Studio completo."
+          } else {
+            Write-Host "Tutti i componenti richiesti sono presenti."
+          }
+
+          Write-Host "=== msbuild ==="; msbuild -version
+          Write-Host "=== cmake ==="; cmake --version
+
+      # --- vcpkg: Bootstrap lo cerca accanto al repo ---------------------------
+      - name: Checkout vcpkg COMPLETO accanto al repo
+        run: |
+          git clone https://github.com/Microsoft/vcpkg.git "$env:GITHUB_WORKSPACE\..\vcpkg"
+          cd "$env:GITHUB_WORKSPACE\..\vcpkg"
+          git checkout $env:VCPKG_BASELINE
+          .\bootstrap-vcpkg.bat
+          "VCPKG_ROOT=$env:GITHUB_WORKSPACE\..\vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      # --- Le cache: senza queste, 40 minuti di XAML a ogni esecuzione ---------
+      - name: Cache XAML build (Microsoft.ui.xaml.dll) + vcpkg + NuGet + Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            Libraries/winui
+            vcpkg_installed
+            ~/.nuget/packages
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: portable-${{ runner.os }}-${{ inputs.platform || 'x64' }}-${{ hashFiles('Bootstrap.ps1', 'vcpkg.json', 'Directory.Packages.props') }}
+          restore-keys: |
+            portable-${{ runner.os }}-${{ inputs.platform || 'x64' }}-
+
+      - name: Crea Telegram/Constants.Secret.cs dai Secrets
+        run: |
+          $apiId = $env:TELEGRAM_API_ID
+          $apiHash = $env:TELEGRAM_API_HASH
+          if ([string]::IsNullOrWhiteSpace($apiId) -or [string]::IsNullOrWhiteSpace($apiHash)) {
+            Write-Warning "Secrets TELEGRAM_API_ID / TELEGRAM_API_HASH mancanti: uso valori placeholder. La build compila, ma l'app NON potra' fare login finche' non li imposti."
+            $apiId = "12345"
+            $apiHash = "placeholder_placeholder_placeholder"
+          }
+          $content = @"
+          namespace Telegram
+          {
+              public static partial class Constants
+              {
+                  static Constants()
+                  {
+                      ApiId = $apiId;
+                      ApiHash = "$apiHash";
+                      AppChannel = "unigram";
+                  }
+              }
+          }
+          "@
+          Set-Content -Path "Telegram\Constants.Secret.cs" -Value $content -Encoding UTF8
+          Write-Host "Constants.Secret.cs creato."
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+
+      # --- Le tre patch: le stesse del workflow MSIX. Senza, niente Ghost Mode ---
+      - name: Applica le patch TDLib (Unigram + Ghost)
+        run: |
+          git -C Libraries/tdlib apply --check ../tdjson/tdjson.patch
+          if ($LASTEXITCODE -ne 0) { throw "La patch TDLib non e' applicabile: compilazione interrotta." }
+          git -C Libraries/tdlib apply ../tdjson/tdjson.patch
+          if ($LASTEXITCODE -ne 0) { throw "Applicazione patch TDLib fallita." }
+
+          git -C Libraries/tdlib apply --check ../tdjson/ghost-offline.patch
+          if ($LASTEXITCODE -ne 0) { throw "Patch Ghost offline non applicabile." }
+          git -C Libraries/tdlib apply ../tdjson/ghost-offline.patch
+          if ($LASTEXITCODE -ne 0) { throw "Applicazione patch Ghost offline fallita." }
+
+          git -C Libraries/tdlib apply --check ../tdjson/ghost-read-receipts.patch
+          if ($LASTEXITCODE -ne 0) { throw "Patch Ghost read receipts non applicabile." }
+          git -C Libraries/tdlib apply ../tdjson/ghost-read-receipts.patch
+          if ($LASTEXITCODE -ne 0) { throw "Applicazione patch Ghost read receipts fallita." }
+
+      # --- Bootstrap: TDLib, wallet-engine e il fork di XAML --------------------
+      # -Target windows e' cio' che compila Microsoft.ui.xaml.dll: senza, l'app si avvia
+      # e non disegna testo.
+      #
+      # NON si passa -SkipTdlib: Bootstrap.ps1 e' l'unico che compila tdjson.dll per il
+      # triplet "windows" che serve a questo flavour. Saltarlo lascerebbe il progetto
+      # senza la libreria, e la build fallirebbe piu' avanti con un errore che non dice
+      # perche'. Le patch sono gia' applicate dallo step precedente, quindi Build TDLib
+      # lavora gia' sul codice patched.
+      - name: Bootstrap (tdjson, wallet-engine, XAML) - la parte lenta
+        if: ${{ inputs.skip_xaml == false }}
+        run: |
+          $platform = "${{ inputs.platform || 'x64' }}"
+          .\Bootstrap.ps1 -Arch $platform -Target windows
+          if ($LASTEXITCODE -ne 0) { throw "Bootstrap fallito." }
+
+      # Con skip_xaml il Bootstrap non gira: tdjson e wallet_engine vanno comunque costruiti, o la
+      # build non li trova (il primo lo carica a runtime, il secondo e' un ProjectReference).
+      # Si salta solo il XAML, che e' l'unica cosa che la cache deve fornire.
+      - name: Bootstrap TDLib e wallet-engine (solo quando skip_xaml e' attivo)
+        if: ${{ inputs.skip_xaml == true }}
+        run: |
+          $platform = "${{ inputs.platform || 'x64' }}"
+          .\Bootstrap.ps1 -Arch $platform -Target windows -SkipWinUI
+          if ($LASTEXITCODE -ne 0) { throw "Bootstrap (senza XAML) fallito." }
+
+      - name: "Verifica che XAML esista (con skip_xaml la cache deve averlo)"
+        run: |
+          $platform = "${{ inputs.platform || 'x64' }}"
+          $xaml = "Libraries\winui\$platform\Microsoft.ui.xaml.dll"
+          if (-not (Test-Path $xaml)) {
+            # Bootstrap.ps1 nomina le cartelle per flavour (x64fre, arm64fre), quindi il percorso
+            # esatto va cercato invece che indovinato.
+            $found = Get-ChildItem -Path "Libraries\winui" -Filter "Microsoft.ui.xaml.dll" -Recurse -File -ErrorAction SilentlyContinue |
+                     Select-Object -First 1
+            if (-not $found) {
+              throw "Microsoft.ui.xaml.dll non trovato sotto Libraries\winui: senza, l'app si avvia con una finestra vuota, senza testo. Togli skip_xaml, oppure popola la cache con una prima esecuzione completa."
+            }
+            $xaml = $found.FullName
+          }
+          Write-Host "XAML trovato: $xaml ($((Get-Item $xaml).Length) byte)"
+          # Build.WinUI.ps1 ha bisogno di sapere dov'è: senza -Xaml cerca in Libraries\winui\<Platform>
+          "TELEGRAM_XAML=$(Split-Path $xaml -Parent)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      # --- La build vera -------------------------------------------------------
+      #
+      # -Xaml va passato per NOME, non con lo splatting di un array: "@xamlArgs" spacca
+      # l'array in argomenti posizionali, quindi "-Xaml" finisce legato al primo parametro
+      # che accetta una posizione (Identity, ValidateSet Bundle/Layout) e PowerShell si
+      # ferma con "The argument -Xaml does not belong to the set Bundle,Layout".
+      # Due rami espliciti: il parametro e' opzionale, quindi o lo si nomina o non c'e'.
+      - name: Build portable (unpackaged)
+        run: |
+          $platform = "${{ inputs.platform || 'x64' }}"
+          $config = "${{ inputs.configuration || 'Release' }}"
+
+          if ($env:TELEGRAM_XAML) {
+            Write-Host "XAML passato a Build.WinUI.ps1: $env:TELEGRAM_XAML"
+            .\Build.WinUI.ps1 -Platform $platform -Configuration $config -Unpackaged -Xaml $env:TELEGRAM_XAML
+          }
+          else {
+            Write-Host "Nessun TELEGRAM_XAML: Build.WinUI.ps1 lo cerca da solo."
+            .\Build.WinUI.ps1 -Platform $platform -Configuration $config -Unpackaged
+          }
+
+          if ($LASTEXITCODE -ne 0) { throw "Build.WinUI.ps1 fallito." }
+
+      # La publish grezza porta dietro i .lib e gli .exp dei nativi: centinaia di MB che a runtime
+      # non servono. Si tengono solo le estensioni che Windows carica.
+      - name: Alleggerisce la cartella (toglie .lib, .exp, .obj)
+        run: |
+          $publish = Get-ChildItem -Path "Telegram\bin\winui-unpackaged" -Recurse -Directory -Filter "publish" |
+                     Where-Object { Test-Path (Join-Path $_.FullName "Telegram.exe") } |
+                     Select-Object -First 1
+          if (-not $publish) { throw "Cartella publish non trovata." }
+
+          # .mui NON va tolto: sono le etichette localizzate di Microsoft.ui.xaml.dll. Il fork XAML le
+          # porta in <lang>\Microsoft.ui.xaml.dll.mui, e senza di esse l'app compila e si avvia ma muore
+          # (fail-fast, nessuna traccia nel log) alla prima stringa localizzata: cioè al login.
+          $keep = @('.exe','.dll','.winmd','.json','.pri','.pdb','.mui','.png','.jpg','.ico','.svg','.ttf','.otf','.txt','.xml')
+          $before = (Get-ChildItem -Path $publish.FullName -Recurse -File | Measure-Object -Property Length -Sum).Sum
+
+          Get-ChildItem -Path $publish.FullName -Recurse -File |
+            Where-Object { $keep -notcontains $_.Extension.ToLowerInvariant() } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+
+          $after = (Get-ChildItem -Path $publish.FullName -Recurse -File | Measure-Object -Property Length -Sum).Sum
+          Write-Host ("Prima {0:N1} MB, dopo {1:N1} MB" -f ($before/1MB), ($after/1MB))
+
+          # Le etichette localizzate devono essere ancora qui: senza, l'app si avvia e muore al login.
+          $mui = @(Get-ChildItem -Path $publish.FullName -Recurse -File -Filter "Microsoft.ui.xaml.dll.mui")
+          if ($mui.Count -eq 0) {
+            throw "Nessun Microsoft.ui.xaml.dll.mui in publish: senza le etichette localizzate l'app si avvia e si chiude alla prima stringa tradotta (al login). Controlla la lista di estensioni da tenere."
+          }
+          Write-Host ("Etichette localizzate tenute: {0} lingue" -f $mui.Count)
+
+      - name: Elenca quello che ne e' uscito
+        run: |
+          $platform = "${{ inputs.platform || 'x64' }}"
+          $config = "${{ inputs.configuration || 'Release' }}"
+          $publish = "Telegram\bin\winui-unpackaged\$platform\$config\publish"
+          if (-not (Test-Path $publish)) { throw "Cartella publish non trovata: $publish" }
+          $files = Get-ChildItem $publish -Recurse -File
+          Write-Host "File: $($files.Count) - Totale: $([math]::Round(($files | Measure-Object Length -Sum).Sum / 1MB, 1)) MB"
+          Write-Host "Eseguibile:"
+          Get-ChildItem $publish -Filter *.exe | ForEach-Object { Write-Host "  $($_.Name)" }
+          Write-Host "Zip prodotti (manifest.json incluso):"
+          Get-ChildItem (Split-Path $publish -Parent) -Filter *.zip | ForEach-Object {
+            Write-Host ("  {0} - {1} MB" -f $_.Name, [math]::Round($_.Length / 1MB, 1))
+          }
+
+      - name: Upload artifact portable
+        uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: Unigram-portable-${{ inputs.platform || 'x64' }}
+          path: |
+            Telegram/bin/winui-unpackaged/${{ inputs.platform || 'x64' }}/${{ inputs.configuration || 'Release' }}/*.zip
+            Telegram/bin/winui-unpackaged/${{ inputs.platform || 'x64' }}/${{ inputs.configuration || 'Release' }}/publish/**
+          if-no-files-found: error
+          retention-days: 30

@@ -61,13 +61,10 @@ namespace Telegram.Controls.Chats
             {
                 TranslateTo.Text = string.Format(Strings.TranslateToButton, TranslateService.LanguageName(ViewModel.Settings.Translate.To));
 
-                MenuButton.Visibility = ViewModel.IsPremium
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
-
-                HideButton.Visibility = ViewModel.IsPremium
-                    ? Visibility.Collapsed
-                    : Visibility.Visible;
+                // Ghost fork: il menu (cambio lingua, "non tradurre", nascondi)
+                // resta disponibile anche senza Premium.
+                MenuButton.Visibility = Visibility.Visible;
+                HideButton.Visibility = Visibility.Collapsed;
             }
 
             if (language != null || !chat.IsTranslatable)

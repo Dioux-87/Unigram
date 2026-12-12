@@ -5,6 +5,7 @@
 // file LICENSE or copy at https://www.gnu.org/licenses/gpl-3.0.txt)
 //
 
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Telegram.Common;
 using Telegram.Controls;
@@ -14,6 +15,7 @@ using Telegram.Navigation.Services;
 using Telegram.Services;
 using Telegram.Services.Updates;
 using Telegram.Td.Api;
+using Telegram.Views.Popups;
 using Windows.UI.Xaml.Navigation;
 
 namespace Telegram.ViewModels.Settings
@@ -51,6 +53,167 @@ namespace Telegram.ViewModels.Settings
         }
 
         #region Updates
+
+        public bool GhostMode
+        {
+            get => AppSettings.GhostMode;
+            set
+            {
+                AppSettings.GhostMode = value;
+                ClientService.RefreshGhostUnreadBadges();
+                // The read/typing policy lives in TDLib, so the switch has to reach it too.
+                ClientService.ApplyGhostOptions();
+                if (value && AppSettings.GhostBlockOnline)
+                {
+                    ClientService.RefreshGhostOffline();
+                }
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool GhostBlockRead
+        {
+            get => AppSettings.GhostBlockRead;
+            set
+            {
+                AppSettings.GhostBlockRead = value;
+                ClientService.RefreshGhostUnreadBadges();
+                ClientService.ApplyGhostOptions();
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool GhostBlockTyping
+        {
+            get => AppSettings.GhostBlockTyping;
+            set
+            {
+                AppSettings.GhostBlockTyping = value;
+                ClientService.ApplyGhostOptions();
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool GhostBlockStories
+        {
+            get => AppSettings.GhostBlockStories;
+            set
+            {
+                AppSettings.GhostBlockStories = value;
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool GhostBlockOnline
+        {
+            get => AppSettings.GhostBlockOnline;
+            set
+            {
+                AppSettings.GhostBlockOnline = value;
+                if (value && AppSettings.GhostMode)
+                {
+                    ClientService.RefreshGhostOffline();
+                }
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool LocalPremium
+        {
+            get => AppSettings.LocalPremium;
+            set
+            {
+                AppSettings.LocalPremium = value;
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool DisableAds
+        {
+            get => AppSettings.DisableAds;
+            set
+            {
+                AppSettings.DisableAds = value;
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool KeepDeletedMessages
+        {
+            get => AppSettings.KeepDeletedMessages;
+            set
+            {
+                AppSettings.KeepDeletedMessages = value;
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool SaveDeletedMessages
+        {
+            get => AppSettings.SaveDeletedMessages;
+            set
+            {
+                AppSettings.SaveDeletedMessages = value;
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool SaveEditHistory
+        {
+            get => AppSettings.SaveEditHistory;
+            set
+            {
+                AppSettings.SaveEditHistory = value;
+                RaisePropertyChanged();
+            }
+        }
+
+        // Ghost fork: motore di traduzione. EngineSender ricorda chi ha cambiato il valore, così
+        // cambiare motore da qui puo' applicarlo subito alla chat aperta senza riavviare l'app.
+        public int Engine
+        {
+            get => Settings.Translate.Provider;
+            set
+            {
+                if (Settings.Translate.Provider != value)
+                {
+                    Settings.Translate.Provider = value;
+                    RaisePropertyChanged();
+
+                    if (value != 0)
+                    {
+                        ShowEngineHint(value);
+                    }
+                }
+            }
+        }
+
+        public List<SettingsOptionItem<int>> EngineOptions { get; } = new()
+        {
+            new SettingsOptionItem<int>(0, "Telegram"),
+            new SettingsOptionItem<int>(1, "Google"),
+            new SettingsOptionItem<int>(2, "Yandex"),
+            new SettingsOptionItem<int>(3, "Microsoft"),
+        };
+
+        private void ShowEngineHint(int provider)
+        {
+            // Un motore esterno manda il testo fuori: va detto, una volta sola, quando lo si sceglie.
+            var name = provider switch
+            {
+                1 => "Google",
+                2 => "Yandex",
+                3 => "Microsoft",
+                _ => null
+            };
+
+            if (name == null)
+            {
+                return;
+            }
+
+            ShowToast(string.Format("Traduzione tramite {0}: il testo viene inviato a un servizio esterno.", name), ToastPopupIcon.Info);
+        }
 
         public bool InstallBetaUpdates
         {

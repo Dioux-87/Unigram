@@ -1988,6 +1988,14 @@ namespace Telegram.ViewModels
                 return;
             }
 
+            // Ghost fork: con "Disattiva annunci" non chiediamo nemmeno al server.
+            if (AppSettings.DisableAds)
+            {
+                SponsoredMessage = null;
+                PendingSponsoredMessage = null;
+                return;
+            }
+
             if (chat.Type is ChatTypeSupergroup { IsChannel: true })
             {
                 var response = await ClientService.SendAsync(new GetChatSponsoredMessages(chat.Id));
@@ -4764,35 +4772,30 @@ namespace Telegram.ViewModels
 
         public void HideSponsoredMessage(MessageViewModel message = null)
         {
-            if (IsPremium)
+            // Ghost fork: nascondere gli annunci non richiede Premium, quindi il vecchio
+            // gate (promo quando !IsPremium) e' stato rimosso: si esegue sempre.
+            if (message != null)
             {
-                if (message != null)
+                Items.Remove(message);
+            }
+            else
+            {
+                for (int i = Items.Count - 1; i >= 0; i--)
                 {
-                    Items.Remove(message);
-                }
-                else
-                {
-                    for (int i = Items.Count - 1; i >= 0; i--)
+                    if (Items[i].Content is MessageSponsored)
                     {
-                        if (Items[i].Content is MessageSponsored)
-                        {
-                            Items.RemoveAt(i);
+                        Items.RemoveAt(i);
 
-                            // TODO: multiple ads
-                            break;
-                        }
+                        // TODO: multiple ads
+                        break;
                     }
                 }
-
-                SponsoredMessage = null;
-                ClientService.Send(new ToggleHasSponsoredMessagesEnabled(false));
-
-                ToastPopup.Show(XamlRoot, Strings.AdHidden, ToastPopupIcon.AntiSpam);
             }
-            else if (IsPremiumAvailable)
-            {
-                NavigationService.ShowPromo(new PremiumSourceFeature(new PremiumFeatureDisabledAds()));
-            }
+
+            SponsoredMessage = null;
+            ClientService.Send(new ToggleHasSponsoredMessagesEnabled(false));
+
+            ToastPopup.Show(XamlRoot, Strings.AdHidden, ToastPopupIcon.AntiSpam);
         }
 
         public void ViewSponsoredMessage()

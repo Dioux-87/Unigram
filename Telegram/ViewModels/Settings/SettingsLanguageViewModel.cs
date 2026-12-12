@@ -160,9 +160,13 @@ namespace Telegram.ViewModels.Settings
             }
         }
 
+        /// <summary>
+        /// Ghost fork: la traduzione dell'intera chat non richiede Premium,
+        /// quindi l'interruttore non viene forzato a false per gli utenti non Premium.
+        /// </summary>
         public bool TranslateChats
         {
-            get => Settings.Translate.Chats && ClientService.IsPremium;
+            get => Settings.Translate.Chats;
             set
             {
                 Settings.Translate.Chats = value;
@@ -172,14 +176,8 @@ namespace Telegram.ViewModels.Settings
 
         public void ChangeTranslateChat()
         {
-            if (ClientService.IsPremium)
-            {
-                TranslateChats = !TranslateChats;
-            }
-            else
-            {
-                ToastPopup.ShowFeaturePromo(NavigationService, new PremiumFeatureRealTimeChatTranslation());
-            }
+            // Ghost fork: nessun paywall, il toggle funziona sempre.
+            TranslateChats = !TranslateChats;
         }
 
         public async void ChangeDoNotTranslate()

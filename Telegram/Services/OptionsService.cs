@@ -2321,7 +2321,14 @@ namespace Telegram.Services
         public bool IsNewsfeedAvailable => _isNewsfeedAvailable;
 
         private bool _isPremium;
-        public bool IsPremium => _isPremium;
+
+        // Ghost fork: "Premium locale". Il valore vero dal server resta in _isPremium, cosi'
+        // le decisioni che devono restare reali (acquisti, gift, promo) possono leggerlo;
+        // qui si aggiunge solo lo sblocco lato client delle funzioni cosmetiche.
+        public bool IsPremium => _isPremium || AppSettings.LocalPremium;
+
+        /// <summary>Premium reale, senza l'eventuale sblocco locale.</summary>
+        public bool IsPremiumServer => _isPremium;
 
         private bool _isPremiumAvailable;
         public bool IsPremiumAvailable => _isPremiumAvailable;
@@ -2452,8 +2459,8 @@ namespace Telegram.Services
             get => _online;
             set
             {
-                _online = value;
-                _clientService.Send(new SetOption("online", new OptionValueBoolean(value)));
+                _online = value && !(AppSettings.GhostMode && AppSettings.GhostBlockOnline);
+                _clientService.Send(new SetOption("online", new OptionValueBoolean(_online)));
             }
         }
 

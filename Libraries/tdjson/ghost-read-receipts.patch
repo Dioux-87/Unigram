@@ -1,0 +1,203 @@
+diff --git a/td/telegram/DialogAction.h b/td/telegram/DialogAction.h
+index 7d235bc..6ac53c3 100644
+--- a/td/telegram/DialogAction.h
++++ b/td/telegram/DialogAction.h
+@@ -102,6 +102,12 @@ class DialogAction {
+ 
+   bool is_canceled_by_message_of_type(MessageContentType message_content_type) const;
+ 
++  // Unigram Ghost: tells outgoing activity apart from cancel/draft bookkeeping.
++  bool is_activity() const {
++    return type_ != Type::Cancel && type_ != Type::StopDraft && type_ != Type::TextDraft &&
++           type_ != Type::RichTextDraft;
++  }
++
+   static DialogAction get_uploading_action(MessageContentType message_content_type, int32 progress);
+ 
+   static DialogAction get_typing_action();
+diff --git a/td/telegram/DialogActionManager.cpp b/td/telegram/DialogActionManager.cpp
+index bc64776..db26e71 100644
+--- a/td/telegram/DialogActionManager.cpp
++++ b/td/telegram/DialogActionManager.cpp
+@@ -352,6 +352,11 @@ void DialogActionManager::send_update_chat_action(DialogId dialog_id, MessageId
+ void DialogActionManager::send_dialog_action(DialogId dialog_id, MessageTopic message_topic,
+                                              BusinessConnectionId business_connection_id, DialogAction action,
+                                              Promise<Unit> &&promise) {
++  // Unigram Ghost: "typing...", "recording..." and upload progress stay local. Draft actions
++  // are kept, because they only reach our own other sessions.
++  if (business_connection_id.is_empty() && action.is_activity() && G()->get_option_boolean("x_ghost_hide_typing")) {
++    return promise.set_value(Unit());
++  }
+   bool as_business = business_connection_id.is_valid();
+   if (as_business) {
+     TRY_STATUS_PROMISE(promise,
+diff --git a/td/telegram/ForumTopicManager.cpp b/td/telegram/ForumTopicManager.cpp
+index 7864efa..e5763c2 100644
+--- a/td/telegram/ForumTopicManager.cpp
++++ b/td/telegram/ForumTopicManager.cpp
+@@ -647,10 +647,15 @@ void ForumTopicManager::read_forum_topic_messages(DialogId dialog_id, ForumTopic
+   bool need_update = false;
+   if (topic->topic_->update_last_read_inbox_message_id(last_read_inbox_message_id, -1)) {
+     need_update = true;
+-    auto max_message_id = last_read_inbox_message_id.get_prev_server_message_id();
+-    LOG(INFO) << "Send read topic history request in topic of " << forum_topic_id << " in " << dialog_id << " up to "
+-              << max_message_id;
+-    td_->create_handler<ReadForumTopicQuery>()->send(dialog_id, forum_topic_id, max_message_id);
++    // Unigram Ghost: keep the local per-topic read state, drop only the receipt.
++    if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
++      LOG(INFO) << "Ghost mode: suppressed read topic request in topic of " << forum_topic_id << " in " << dialog_id;
++    } else {
++      auto max_message_id = last_read_inbox_message_id.get_prev_server_message_id();
++      LOG(INFO) << "Send read topic history request in topic of " << forum_topic_id << " in " << dialog_id << " up to "
++                << max_message_id;
++      td_->create_handler<ReadForumTopicQuery>()->send(dialog_id, forum_topic_id, max_message_id);
++    }
+   }
+   if (need_update) {
+     on_forum_topic_changed(dialog_id, topic);
+diff --git a/td/telegram/MessageQueryManager.cpp b/td/telegram/MessageQueryManager.cpp
+index b5d9622..722b6d5 100644
+--- a/td/telegram/MessageQueryManager.cpp
++++ b/td/telegram/MessageQueryManager.cpp
+@@ -5219,6 +5219,12 @@ void MessageQueryManager::get_personal_chat_history(UserId user_id, int32 limit,
+ 
+ void MessageQueryManager::read_all_topic_mentions_on_server(DialogId dialog_id, ForumTopicId forum_topic_id,
+                                                             uint64 log_event_id, Promise<Unit> &&promise) {
++  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
++    // Unigram Ghost: TDLib must not clear this counter on the server either.
++    LOG(INFO) << "Ghost mode: suppressed reading all mentions request";
++    return promise.set_value(Unit());
++  }
++
+   AffectedHistoryQuery query = [td = td_, forum_topic_id](DialogId dialog_id,
+                                                           Promise<AffectedHistory> &&query_promise) {
+     td->create_handler<ReadMentionsQuery>(std::move(query_promise))->send(dialog_id, forum_topic_id);
+@@ -5249,6 +5255,12 @@ uint64 MessageQueryManager::save_read_all_dialog_mentions_on_server_log_event(Di
+ 
+ void MessageQueryManager::read_all_dialog_mentions_on_server(DialogId dialog_id, uint64 log_event_id,
+                                                              Promise<Unit> &&promise) {
++  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
++    // Unigram Ghost: TDLib must not clear this counter on the server either.
++    LOG(INFO) << "Ghost mode: suppressed reading all mentions request";
++    return promise.set_value(Unit());
++  }
++
+   if (log_event_id == 0 && G()->use_message_database()) {
+     log_event_id = save_read_all_dialog_mentions_on_server_log_event(dialog_id);
+   }
+@@ -5294,6 +5306,12 @@ uint64 MessageQueryManager::save_read_all_dialog_reactions_on_server_log_event(D
+ 
+ void MessageQueryManager::read_all_dialog_reactions_on_server(DialogId dialog_id, uint64 log_event_id,
+                                                               Promise<Unit> &&promise) {
++  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
++    // Unigram Ghost: TDLib must not clear this counter on the server either.
++    LOG(INFO) << "Ghost mode: suppressed reading all reactions request";
++    return promise.set_value(Unit());
++  }
++
+   if (log_event_id == 0 && G()->use_message_database()) {
+     log_event_id = save_read_all_dialog_reactions_on_server_log_event(dialog_id);
+   }
+@@ -5345,6 +5363,12 @@ uint64 MessageQueryManager::save_read_all_dialog_poll_votes_on_server_log_event(
+ 
+ void MessageQueryManager::read_all_dialog_poll_votes_on_server(DialogId dialog_id, ForumTopicId forum_topic_id,
+                                                                uint64 log_event_id, Promise<Unit> &&promise) {
++  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
++    // Unigram Ghost: TDLib must not clear this counter on the server either.
++    LOG(INFO) << "Ghost mode: suppressed reading all poll votes request";
++    return promise.set_value(Unit());
++  }
++
+   if (log_event_id == 0 && G()->use_message_database()) {
+     log_event_id = save_read_all_dialog_poll_votes_on_server_log_event(dialog_id, forum_topic_id);
+   }
+@@ -5398,6 +5422,14 @@ void MessageQueryManager::read_message_contents_on_server(DialogId dialog_id, ve
+                                                           bool skip_log_event) {
+   CHECK(!message_ids.empty());
+ 
++  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
++    // Unigram Ghost: opening a voice/video note, a reaction or a poll vote is not reported.
++    // The promise is completed so the caller's local bookkeeping still runs.
++    LOG(INFO) << "Ghost mode: suppressed reading contents of " << message_ids << " in " << dialog_id;
++    promise.set_value(Unit());
++    return;
++  }
++
+   LOG(INFO) << "Read contents of " << message_ids << " in " << dialog_id << " on server";
+ 
+   if (log_event_id == 0 && G()->use_message_database() && !skip_log_event) {
+diff --git a/td/telegram/MessagesManager.cpp b/td/telegram/MessagesManager.cpp
+index ceb9a9d..d6d7413 100644
+--- a/td/telegram/MessagesManager.cpp
++++ b/td/telegram/MessagesManager.cpp
+@@ -9496,6 +9496,11 @@ void MessagesManager::repair_channel_server_unread_count(Dialog *d) {
+   if (td_->auth_manager_->is_bot()) {
+     return;
+   }
++  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
++    // Unigram Ghost: the server never learns about our reads, so its unread counter is
++    // expected to disagree with the local one. Repairing from it would bring the badge back.
++    return;
++  }
+   if (d->last_read_inbox_message_id >= d->last_new_message_id) {
+     // all messages are already read
+     return;
+@@ -17965,6 +17970,13 @@ void MessagesManager::read_history_on_server_impl(Dialog *d, MessageId max_messa
+   CHECK(max_message_id == MessageId() || max_message_id.is_valid());
+   auto dialog_id = d->dialog_id;
+ 
++  // Unigram Ghost: read_history_inbox has already updated the local read state, so badges
++  // and folders stay correct. Only the receipt must not reach Telegram.
++  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
++    LOG(INFO) << "Ghost mode: suppressed read history request in " << dialog_id << " up to " << max_message_id;
++    return;
++  }
++
+   {
+     auto message_id = d->last_read_inbox_message_id;
+     if (dialog_id.get_type() != DialogType::SecretChat) {
+@@ -18034,6 +18046,12 @@ void MessagesManager::read_message_thread_history_on_server_impl(Dialog *d, Mess
+   auto dialog_id = d->dialog_id;
+   CHECK(dialog_id.get_type() == DialogType::Channel);
+ 
++  // Unigram Ghost: comments and message threads are read through messages.readDiscussion.
++  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
++    LOG(INFO) << "Ghost mode: suppressed thread read request in " << dialog_id;
++    return;
++  }
++
+   const Message *m = get_message_force(d, top_thread_message_id, "read_message_thread_history_on_server_impl");
+   if (m != nullptr) {
+     auto message_id = m->reply_info.last_read_inbox_message_id_.get_prev_server_message_id();
+diff --git a/td/telegram/SecretChatsManager.cpp b/td/telegram/SecretChatsManager.cpp
+index ddca00a..2f1f39e 100644
+--- a/td/telegram/SecretChatsManager.cpp
++++ b/td/telegram/SecretChatsManager.cpp
+@@ -128,6 +128,11 @@ void SecretChatsManager::send_message_action(SecretChatId secret_chat_id,
+   send_closure(actor, &SecretChatActor::send_message_action, std::move(action));
+ }
+ void SecretChatsManager::send_read_history(SecretChatId secret_chat_id, int32 date, Promise<> promise) {
++  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
++    // Unigram Ghost: in secret chats the receipt is an end-to-end encrypted message.
++    LOG(INFO) << "Ghost mode: suppressed read history in secret chat " << secret_chat_id;
++    return promise.set_value(Unit());
++  }
+   auto actor = get_chat_actor(secret_chat_id.get());
+   auto safe_promise = SafePromise<>(std::move(promise), Status::Error(400, "Can't find secret chat"));
+   send_closure(actor, &SecretChatActor::send_read_history, date, std::move(safe_promise));
+diff --git a/td/telegram/StoryManager.cpp b/td/telegram/StoryManager.cpp
+index e7ee75d..287d022 100644
+--- a/td/telegram/StoryManager.cpp
++++ b/td/telegram/StoryManager.cpp
+@@ -3663,6 +3663,11 @@ uint64 StoryManager::save_read_stories_on_server_log_event(DialogId dialog_id, S
+ 
+ void StoryManager::read_stories_on_server(DialogId owner_dialog_id, StoryId story_id, uint64 log_event_id) {
+   CHECK(story_id.is_server());
++  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
++    // Unigram Ghost: watching a story must not appear in its viewers.
++    LOG(INFO) << "Ghost mode: suppressed reading story " << story_id << " of " << owner_dialog_id;
++    return;
++  }
+   if (log_event_id == 0 && G()->use_message_database()) {
+     log_event_id = save_read_stories_on_server_log_event(owner_dialog_id, story_id);
+   }

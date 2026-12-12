@@ -501,6 +501,11 @@ namespace Telegram.Views
             Handle(update.ChatId, ChatCellUpdate.ReadInbox);
         }
 
+        public void Handle(GhostLocalUnreadChanged update)
+        {
+            Handle(update.ChatId, ChatCellUpdate.ReadInbox);
+        }
+
         public void Handle(UpdateChatUnreadTopicCount update)
         {
             Handle(update.ChatId, ChatCellUpdate.ReadInbox);
@@ -1591,6 +1596,7 @@ namespace Telegram.Views
                 .Subscribe<UpdateChatActiveStories>(Handle)
                 .Subscribe<UpdateChatIsMarkedAsUnread>(Handle)
                 .Subscribe<UpdateChatReadInbox>(Handle)
+                .Subscribe<GhostLocalUnreadChanged>(Handle)
                 .Subscribe<UpdateChatReadOutbox>(Handle)
                 .Subscribe<UpdateChatUnreadMentionCount>(Handle)
                 .Subscribe<UpdateChatUnreadReactionCount>(Handle)
@@ -3692,6 +3698,57 @@ namespace Telegram.Views
 
             flyout.CreateFlyoutItem(MenuItemSavedMessages, Strings.SavedMessages, Icons.Bookmark);
 
+            // Ghost fork: toggle rapido della modalita' fantasma direttamente dal menu principale,
+            // come in AyuGram. La stessa impostazione della pagina Impostazioni > Avanzate.
+            var ghostMode = new ToggleMenuFlyoutItem
+            {
+                Text = "Modalità Fantasma",
+                IsChecked = AppSettings.GhostMode
+            };
+
+            ghostMode.Icon = MenuFlyoutHelper.CreateIcon(AppSettings.GhostMode ? Icons.GhostFilled : Icons.EyeOff);
+            // Il CommandParameter e' lo stesso toggle: al click arriva in MenuItemToggleGhostMode.
+            ghostMode.CommandParameter = ghostMode;
+            ghostMode.Command = new RelayCommand<ToggleMenuFlyoutItem>(MenuItemToggleGhostMode);
+            flyout.Items.Add(ghostMode);
+
+            // Ghost fork: "Premium locale" e "Disattiva annunci", come in AyuGram.
+            var localPremium = new ToggleMenuFlyoutItem
+            {
+                Text = "Telegram Premium Locale",
+                IsChecked = AppSettings.LocalPremium
+            };
+
+            localPremium.Icon = MenuFlyoutHelper.CreateIcon(Icons.Premium);
+            localPremium.CommandParameter = localPremium;
+            localPremium.Command = new RelayCommand<ToggleMenuFlyoutItem>(MenuItemToggleLocalPremium);
+            flyout.Items.Add(localPremium);
+
+            var disableAds = new ToggleMenuFlyoutItem
+            {
+                Text = "Disattiva Annunci",
+                IsChecked = AppSettings.DisableAds
+            };
+
+            disableAds.Icon = MenuFlyoutHelper.CreateIcon(Icons.Block);
+            disableAds.CommandParameter = disableAds;
+            disableAds.Command = new RelayCommand<ToggleMenuFlyoutItem>(MenuItemToggleDisableAds);
+            flyout.Items.Add(disableAds);
+
+            var keepDeleted = new ToggleMenuFlyoutItem
+            {
+                Text = "Messaggi Eliminati Traslucidi",
+                IsChecked = AppSettings.KeepDeletedMessages
+            };
+
+            keepDeleted.Icon = MenuFlyoutHelper.CreateIcon(Icons.Delete);
+            keepDeleted.CommandParameter = keepDeleted;
+            keepDeleted.Command = new RelayCommand<ToggleMenuFlyoutItem>(MenuItemToggleKeepDeleted);
+            flyout.Items.Add(keepDeleted);
+
+            // 13.4: la voce News, che upstream ha aggiunto nello stesso punto. Tenuta dopo le voci
+            // Ghost, cosi' il menu resta nell'ordine in cui le due parti lo hanno pensato.
+            //
             // There is no Premium feature to promote it with, so without Premium it isn't offered.
             var options = ViewModel.ClientService.Options;
             if (options.IsNewsfeedAvailable && (options.IsPremium || !options.NeedPremiumForNewsfeed))
@@ -3780,6 +3837,80 @@ namespace Telegram.Views
             }
 
             NightModeService.Current.Switch(ActualTheme != ElementTheme.Dark ? TelegramTheme.Dark : TelegramTheme.Light, XamlRoot);
+        }
+
+        private void MenuItemToggleGhostMode(ToggleMenuFlyoutItem item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+
+            var enabled = item.IsChecked;
+
+            // Stessa sequenza della pagina Impostazioni > Avanzate: prima il flag, poi le opzioni
+            // TDLib, poi i badge e infine lo stato offline.
+            AppSettings.GhostMode = enabled;
+            ViewModel.ClientService.RefreshGhostUnreadBadges();
+            ViewModel.ClientService.ApplyGhostOptions();
+
+            if (enabled && AppSettings.GhostBlockOnline)
+            {
+                ViewModel.ClientService.RefreshGhostOffline();
+            }
+
+            item.Icon = MenuFlyoutHelper.CreateIcon(enabled ? Icons.GhostFilled : Icons.EyeOff);
+
+            ToastPopup.Show(XamlRoot, enabled ? "Modalità Fantasma attiva" : "Modalità Fantasma disattivata", enabled ? ToastPopupIcon.Success : ToastPopupIcon.Info);
+        }
+
+        private void MenuItemToggleLocalPremium(ToggleMenuFlyoutItem item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+
+            AppSettings.LocalPremium = item.IsChecked;
+
+            // IsPremium ora tiene conto del flag locale. Molte viste leggono il valore una
+            // sola volta alla creazione: riaprendo la chat o le impostazioni il cambiamento
+            // si vede subito, senza dover riavviare l'app.
+
+            ToastPopup.Show(XamlRoot, item.IsChecked ? "Premium locale attivo" : "Premium locale disattivato", item.IsChecked ? ToastPopupIcon.Success : ToastPopupIcon.Info);
+        }
+
+        private void MenuItemToggleDisableAds(ToggleMenuFlyoutItem item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+
+            AppSettings.DisableAds = item.IsChecked;
+
+            // Toglie subito gli annunci gia' presenti: qui ViewModel e' MainViewModel, non
+            // DialogViewModel, quindi non si puo' chiamare HideSponsoredMessage(). Si dice a
+            // TDLib di disabilitare gli annunci sponsorizzati per l'account, che e' la stessa
+            // richiesta che fa il pulsante "nascondi annuncio" dentro la chat.
+            if (item.IsChecked)
+            {
+                ViewModel.ClientService.Send(new Telegram.Td.Api.ToggleHasSponsoredMessagesEnabled(false));
+            }
+
+            ToastPopup.Show(XamlRoot, item.IsChecked ? "Annunci disattivati" : "Annunci riattivati", item.IsChecked ? ToastPopupIcon.Success : ToastPopupIcon.Info);
+        }
+
+        private void MenuItemToggleKeepDeleted(ToggleMenuFlyoutItem item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+
+            AppSettings.KeepDeletedMessages = item.IsChecked;
+
+            ToastPopup.Show(XamlRoot, item.IsChecked ? "I messaggi eliminati resteranno visibili in trasparenza" : "I messaggi eliminati verranno rimossi come prima", item.IsChecked ? ToastPopupIcon.Success : ToastPopupIcon.Info);
         }
 
         private void MenuItemContacts()

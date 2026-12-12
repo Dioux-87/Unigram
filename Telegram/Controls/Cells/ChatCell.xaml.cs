@@ -839,7 +839,7 @@ namespace Telegram.Controls.Cells
 
             var unreadCount = chat.ViewAsTopics
                 ? _clientService.UnreadTopicCount(chat.Id)
-                : chat.UnreadCount;
+                : _clientService.GetGhostUnreadCount(chat);
 
             UpdateTemplateChild(ref PinnedIcon, unreadCount == 0
                 && chat.UnreadMentionCount == 0

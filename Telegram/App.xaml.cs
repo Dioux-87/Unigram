@@ -291,6 +291,11 @@ namespace Telegram
 
         private async void OnStartSync(StartKind startKind, ICloudUpdateService updateService = null)
         {
+            // Ghost fork: il tema AMOLED e' un tema installato, quindi la prima volta va scritto su
+            // disco. Qui e non all'apertura della pagina Aspetto, perché la lista dei temi viene
+            // letta dalla cartella: se il file comparisse dopo, il tema mancherebbe fino al riavvio.
+            await AmoledTheme.InstallAsync();
+
             await RequestExtendedExecutionSessionAsync();
             await Toast.RegisterBackgroundTasks();
 

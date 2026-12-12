@@ -34,6 +34,84 @@ namespace Telegram.Services
     {
         private static readonly ISettingsStore _local = SettingsStore.Local;
 
+        // Experimental, global to all accounts in this installation. Disabled by default.
+        private static bool? _ghostMode;
+        public static bool GhostMode
+        {
+            get => _ghostMode ??= _local.GetValueOrDefault("GhostMode", false);
+            set => _local.AddOrUpdateValue(ref _ghostMode, "GhostMode", value);
+        }
+
+        private static bool? _ghostBlockRead;
+        public static bool GhostBlockRead
+        {
+            get => _ghostBlockRead ??= _local.GetValueOrDefault("GhostBlockRead", true);
+            set => _local.AddOrUpdateValue(ref _ghostBlockRead, "GhostBlockRead", value);
+        }
+
+        private static bool? _ghostBlockTyping;
+        public static bool GhostBlockTyping
+        {
+            get => _ghostBlockTyping ??= _local.GetValueOrDefault("GhostBlockTyping", true);
+            set => _local.AddOrUpdateValue(ref _ghostBlockTyping, "GhostBlockTyping", value);
+        }
+
+        private static bool? _ghostBlockStories;
+        public static bool GhostBlockStories
+        {
+            get => _ghostBlockStories ??= _local.GetValueOrDefault("GhostBlockStories", true);
+            set => _local.AddOrUpdateValue(ref _ghostBlockStories, "GhostBlockStories", value);
+        }
+
+        private static bool? _ghostBlockOnline;
+        public static bool GhostBlockOnline
+        {
+            get => _ghostBlockOnline ??= _local.GetValueOrDefault("GhostBlockOnline", true);
+            set => _local.AddOrUpdateValue(ref _ghostBlockOnline, "GhostBlockOnline", value);
+        }
+
+        // Ghost fork: funzioni "AyuGram-style".
+        // Disattiva annunci: non chiede e non mostra messaggi sponsorizzati.
+        private static bool? _disableAds;
+        public static bool DisableAds
+        {
+            get => _disableAds ??= _local.GetValueOrDefault("DisableAds", false);
+            set => _local.AddOrUpdateValue(ref _disableAds, "DisableAds", value);
+        }
+
+        // Premium locale: sblocca solo la parte cosmetica/lato client di Premium.
+        // Nessun effetto sui limiti applicati dal server.
+        private static bool? _localPremium;
+        public static bool LocalPremium
+        {
+            get => _localPremium ??= _local.GetValueOrDefault("LocalPremium", false);
+            set => _local.AddOrUpdateValue(ref _localPremium, "LocalPremium", value);
+        }
+
+        // Messaggi eliminati traslucidi: invece di rimuovere i messaggi cancellati,
+        // li lasciamo nella lista mostrandoli in trasparenza, come AyuGram.
+        private static bool? _keepDeletedMessages;
+        public static bool KeepDeletedMessages
+        {
+            get => _keepDeletedMessages ??= _local.GetValueOrDefault("KeepDeletedMessages", false);
+            set => _local.AddOrUpdateValue(ref _keepDeletedMessages, "KeepDeletedMessages", value);
+        }
+
+        // Spia: salva su disco i messaggi eliminati e la cronologia delle modifiche.
+        private static bool? _saveDeletedMessages;
+        public static bool SaveDeletedMessages
+        {
+            get => _saveDeletedMessages ??= _local.GetValueOrDefault("SaveDeletedMessages", false);
+            set => _local.AddOrUpdateValue(ref _saveDeletedMessages, "SaveDeletedMessages", value);
+        }
+
+        private static bool? _saveEditHistory;
+        public static bool SaveEditHistory
+        {
+            get => _saveEditHistory ??= _local.GetValueOrDefault("SaveEditHistory", false);
+            set => _local.AddOrUpdateValue(ref _saveEditHistory, "SaveEditHistory", value);
+        }
+
         private static StickersSettings _stickers;
         public static StickersSettings Stickers => _stickers ??= new StickersSettings(_local);
 

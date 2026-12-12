@@ -2171,8 +2171,13 @@
     <Compile Include="Services\PlaybackSource.cs" />
     <Compile Include="Services\ClientService.cs" />
     <Compile Include="Services\Session.cs" />
+    <Compile Include="Services\GhostSpyService.cs" />
+    <Compile Include="Services\AmoledTheme.cs" />
+    <Compile Include="Services\TranslationProvider.cs" />
+    <Compile Include="Services\TranslateLanguageCodes.cs" />
     <Compile Include="Services\SettingsService.cs" />
     <Compile Include="Services\AppSettings.cs" />
+    <Compile Include="Services\GhostUnreadSnapshot.cs" />
     <Compile Include="Services\NightModeService.cs" />
     <Compile Include="Services\Settings\SettingsStore.cs" />
     <Compile Include="Services\Settings\PencilSettings.cs" />

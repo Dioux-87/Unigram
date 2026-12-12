@@ -27,13 +27,13 @@
                         <Grid BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
                             <controls:FauxCheckBox Click="{x:Bind ViewModel.ChangeTranslateChat}"
                                                    IsFaux="True"
-                                                   IsChevronVisible="{x:Bind ViewModel.IsPremium, Mode=OneWay}"
+                                                   IsChevronVisible="True"
                                                    common:ToggleHelper.IsChecked="{x:Bind ViewModel.TranslateChats, Mode=OneWay}"
                                                    Content="{CustomResource ShowTranslateChatButton}"
                                                    Style="{StaticResource SettingsCheckBoxStyle}"
                                                    CornerRadius="4" />
                             <TextBlock x:Name="TranslateChatsLock"
-                                       x:Load="{x:Bind ViewModel.IsPremium, Mode=OneWay, Converter={StaticResource BooleanNegationConverter}}"
+                                       x:Load="False"
                                        Text="&#xEA25;"
                                        Foreground="{ThemeResource SystemControlDisabledChromeDisabledLowBrush}"
                                        FontFamily="{StaticResource SymbolThemeFontFamily}"

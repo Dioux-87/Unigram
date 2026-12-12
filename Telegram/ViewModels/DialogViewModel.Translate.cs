@@ -30,7 +30,10 @@ namespace Telegram.ViewModels
 
         public bool IsLanguageDetected => _languageDetected != null && _languageDetected != "und";
 
-        public bool CanTranslate => _chat.IsTranslatable && TranslateService.CanTranslate(_languageDetected, true);
+        // Ghost fork: TDLib segnala is_translatable solo agli account Premium
+        // (MessagesManager::set_dialog_is_translatable), quindi chat.IsTranslatable resta false
+        // per gli altri e la barra non comparirebbe mai. Qui la barra dipende solo dalla lingua.
+        public bool CanTranslate => TranslateService.CanTranslate(_languageDetected, true);
 
         private bool _isTranslating;
         public bool IsTranslating
@@ -43,7 +46,8 @@ namespace Telegram.ViewModels
 
         private bool HasAutomaticTranslation()
         {
-            if (ClientService.IsPremium || _hasAutomaticTranslation == true)
+            // Ghost fork: la traduzione automatica non richiede Premium.
+            if (GhostTranslationUnlocked || ClientService.IsPremium || _hasAutomaticTranslation == true)
             {
                 return true;
             }
@@ -76,6 +80,12 @@ namespace Telegram.ViewModels
 
             return false;
         }
+
+        /// <summary>
+        /// Ghost fork: interruttore unico per la traduzione in tempo reale.
+        /// Ritorna true se l'utente ha attivato "Traduci intera chat" nelle impostazioni.
+        /// </summary>
+        public bool GhostTranslationUnlocked => Settings.Translate.Chats;
 
         private void UpdateLanguageStatistics(MessageViewModel message)
         {
@@ -136,7 +146,14 @@ namespace Telegram.ViewModels
                 else
                 {
                     _languageDetected = "und";
-                    Dispatcher.Dispatch(() => Delegate?.UpdateChatIsTranslatable(_chat, _languageDetected));
+                    Dispatcher.Dispatch(() =>
+                    {
+                        Delegate?.UpdateChatIsTranslatable(_chat, _languageDetected);
+
+                        // Ghost fork: senza is_translatable dal server la barra non verrebbe
+                        // più mostrata dopo il primo tentativo, quindi la rivalutiamo qui.
+                        UpdateChatIsTranslatable();
+                    });
                 }
             }
         }
@@ -287,6 +304,7 @@ namespace Telegram.ViewModels
 
         public bool TranslateChat()
         {
+            // Ghost fork: nessun paywall, il toggle dipende solo dall'impostazione locale.
             if (HasAutomaticTranslation())
             {
                 IsTranslating = !_isTranslating;
@@ -294,7 +312,6 @@ namespace Telegram.ViewModels
             else
             {
                 IsTranslating = false;
-                NavigationService.ShowPromo(new PremiumSourceFeature(new PremiumFeatureRealTimeChatTranslation()));
             }
 
             return IsTranslating;
