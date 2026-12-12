@@ -144,39 +144,44 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Patch Ghost read receipts non applicabile." }
           git -C Libraries/tdlib apply ../tdjson/ghost-read-receipts.patch
           if ($LASTEXITCODE -ne 0) { throw "Applicazione patch Ghost read receipts fallita." }
-      - name: Correggi i 3 punti di CommunityId (campo non ancora in TDLib)
+      - name: Correggi i punti di CommunityId (campo non ancora in TDLib)
         run: |
           $ErrorActionPreference = "Stop"
 
-          function Patch([string]$path, [string]$old, [string]$replacement) {
+          # Sostituzione con conteggio esatto: se il file non e' quello che mi aspetto, si ferma
+          # subito invece di compilare per venti minuti e fallire.
+          function Patch([string]$path, [string]$old, [string]$new, [int]$expect = 1) {
             $full = (Resolve-Path $path).Path
             $text = [IO.File]::ReadAllText($full, [Text.Encoding]::UTF8)
-            if (-not $text.Contains($old)) { throw "Testo non trovato in $path" }
-            $text = $text.Replace($old, $replacement)
+            $count = ([regex]::Matches($text, [regex]::Escape($old))).Count
+            if ($count -ne $expect) { throw "$path : attese $expect occorrenze, trovate $count" }
+            $text = $text.Replace($old, $new)
             [IO.File]::WriteAllText($full, $text, (New-Object System.Text.UTF8Encoding($false)))
             Write-Host "corretto $path"
           }
 
+          # 1) pannello community nella modifica utente
           Patch "Telegram/Views/Users/UserEditPage.xaml.cs" "fullInfo.CommunityId);" "0);"
 
+          # 2) e 3) apertura e uscita dalla community
           Patch "Telegram/ViewModels/Users/UserEditViewModel.cs" `
                 "ClientService.TryGetCommunity(fullInfo.CommunityId, out Community community)" `
                 "ClientService.TryGetCommunity(0, out Community community)"
-
+          Patch "Telegram/ViewModels/Users/UserEditViewModel.cs" "fullInfo.CommunityId != 0" "false"
           Patch "Telegram/ViewModels/Users/UserEditViewModel.cs" `
-                "fullInfo.CommunityId != 0" `
-                "false"
+                "CommunityHelper.RemoveAsync(ClientService, NavigationService, fullInfo.CommunityId, chat)" `
+                "CommunityHelper.RemoveAsync(ClientService, NavigationService, 0, chat)"
 
-          # Lo stesso testo compare due volte (ramo privato e ramo supergruppo): si tocca solo
-          # la prima, usando il nome del tipo come ancora.
-          $cs = (Resolve-Path "Telegram/Services/ClientService.cs").Path
-          $text = [IO.File]::ReadAllText($cs, [Text.Encoding]::UTF8)
-          $anchor = "out UserFullInfo fullInfo))`r`n                {`r`n                    return fullInfo.BotVerification;"
-          if (-not $text.Contains($anchor)) { $anchor = $anchor.Replace("`r`n", "`n") }
-          if (-not $text.Contains($anchor)) { throw "Ancora non trovata in ClientService.cs." }
-          $text = $text.Replace($anchor, $anchor.Replace("return fullInfo.BotVerification;", "return fullInfo?.BotVerification;"))
-          [IO.File]::WriteAllText($cs, $text, (New-Object System.Text.UTF8Encoding($false)))
-          Write-Host "corretto ClientService.cs"
+          # 4) il punto segnalato dal compilatore: e' una variabile locale dentro TryGetCommunity,
+          #    non il valore di ritorno di GetBotVerificationAsync.
+          Patch "Telegram/Services/ClientService.cs" `
+                "communityId = userFull.CommunityId;" `
+                "communityId = 0; // campo non ancora presente in TDLib"
+
+          # controllo finale: nessun uso di CommunityId su UserFullInfo deve restare
+          $left = Select-String -Path "Telegram/Views/Users/UserEditPage.xaml.cs","Telegram/ViewModels/Users/UserEditViewModel.cs","Telegram/Services/ClientService.cs" -Pattern "fullInfo\.CommunityId"
+          if ($left) { $left | ForEach-Object { Write-Host $_ }; throw "Sono rimasti usi di fullInfo.CommunityId" }
+          Write-Host "correzioni applicate e verificate"
 
       - name: Build TDLib (tdjson.dll) - puo' volerci molto la prima volta
         run: |
