@@ -193,9 +193,15 @@ namespace Telegram.Services
             // Ghost fork: con un motore esterno si prova quello per primo, e solo se non risponde
             // si ripiega su Telegram. Cosi' impostare un motore non puo' rendere muta la
             // traduzione quando il servizio e' irraggiungibile.
+            //
+            // 13.4: il testo passa da PageBlockHelper.GetMessageText, che toglie le entita' che un
+            // messaggio non puo' portare. Il motore esterno riceve lo stesso testo ripulito, cosi'
+            // i due rami traducono la stessa cosa.
+            var message = PageBlockHelper.GetMessageText(text);
+
             if (Provider != TranslationProvider.Telegram)
             {
-                var translated = await TranslationEngine.TranslateAsync(Provider, text, toLanguage);
+                var translated = await TranslationEngine.TranslateAsync(Provider, message, toLanguage);
                 if (translated != null)
                 {
                     return translated;
@@ -204,7 +210,7 @@ namespace Telegram.Services
                 Logger.Warning("Translation engine " + Provider + " returned nothing, falling back to Telegram.");
             }
 
-            return await ClientService.SendAsync(new TranslateText(text, toLanguage, tone));
+            return await ClientService.SendAsync(new TranslateText(message, toLanguage, tone));
         }
 
         public async Task<Object> TranslateAsync(long chatId, long messageId, string toLanguage, string tone)
