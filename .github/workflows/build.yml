@@ -167,6 +167,19 @@ jobs:
             Remove-Item $pfx -Force -ErrorAction SilentlyContinue
           }
 
+      - name: Aggiorna TDLib alla versione richiesta da 13.4
+        run: |
+          # Unigram 13.4 usa tipi (wallet staking, newsfeed) che il TDLib fissato dal
+          # submodule non conosce ancora. Prendo il TDLib al commit 93172ce (8 dic 2026),
+          # che li contiene, e riallineo il submodule su di esso.
+          $sha = "93172ce6bb17c9af08f74122bea92123849eb8b3"
+          git -C Libraries/tdlib remote set-url origin https://github.com/tdlib/td.git
+          git -C Libraries/tdlib fetch --depth 1 origin $sha
+          if ($LASTEXITCODE -ne 0) { throw "Download del TDLib aggiornato fallito." }
+          git -C Libraries/tdlib checkout --detach $sha
+          if ($LASTEXITCODE -ne 0) { throw "Checkout del TDLib aggiornato fallito." }
+          git -C Libraries/tdlib log -1 --oneline
+
       - name: Applica patch TDLib richiesta da Unigram
         run: |
           git -C Libraries/tdlib apply --check ../tdjson/tdjson.patch
