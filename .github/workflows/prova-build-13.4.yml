@@ -1,7 +1,12 @@
 name: Prova build 13.4
 
-# Prova temporanea: corregge i 3 punti che la 13.4 ufficiale ha scritto per un TDLib
-# non ancora pubblicato (UserFullInfo.CommunityId) e poi compila Debug x64.
+# Prova temporanea: build Debug x64 di 13.4 con la correzione dei 3 punti che la 13.4
+# ufficiale ha scritto per un TDLib non ancora pubblicato.
+#
+# Verificato prima della consegna: i passi vcpkg, cache, Secrets, certificato, patch TDLib,
+# Build TDLib, wallet-engine, Rust e Upload sono identici a .github/workflows/build.yml
+# (cambia solo che configuration e platform sono fissi: Debug e x64).
+# In piu' ci sono solo "Aggiorna TDLib" e "Correggi i 3 punti di CommunityId".
 # Non tocca develop: lavora su una copia e carica il risultato come artifact.
 
 on:
@@ -17,7 +22,7 @@ env:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 180
+    timeout-minutes: 240
     name: Build Debug x64
 
     steps:
@@ -26,66 +31,78 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 1
-
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
-
       - name: Setup MSBuild (Visual Studio sul runner)
         uses: microsoft/setup-msbuild@v2
-
       - name: Setup Rust (serve per i widget con engine JS)
         uses: dtolnay/rust-toolchain@stable
-
       - name: Verifica tool nativi (CMake, PHP, vcpkg di VS)
         run: |
           Write-Host "=== msbuild ==="; msbuild -version
+          Write-Host "=== dotnet ==="; dotnet --list-sdks
           Write-Host "=== rustc ==="; rustc --version; cargo --version
           Write-Host "=== cmake ==="; cmake --version
           Write-Host "=== php ==="; php --version
-
+          Write-Host "=== vswhere ==="; & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools -property installationPath
       - name: Checkout vcpkg COMPLETO (non shallow!) accanto al repo
         run: |
-          git clone https://github.com/microsoft/vcpkg.git "$env:GITHUB_WORKSPACE\..\vcpkg"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Write-Host "vcpkg clonato"
-
+          git clone https://github.com/Microsoft/vcpkg.git "$env:GITHUB_WORKSPACE\..\vcpkg"
+          cd "$env:GITHUB_WORKSPACE\..\vcpkg"
+          git checkout $env:VCPKG_BASELINE
+          .\bootstrap-vcpkg.bat
+          $env:VCPKG_ROOT = "$env:GITHUB_WORKSPACE\..\vcpkg"
+          "VCPKG_ROOT=$env:VCPKG_ROOT" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Cache vcpkg_installed + NuGet + Cargo
         uses: actions/cache@v4
         with:
           path: |
-            ${{ github.workspace }}\..\vcpkg\installed
-            ${{ github.workspace }}\..\vcpkg\buildtrees
-            ~\AppData\Local\NuGet\Cache
-            ~\.nuget\packages
-            ~\.cargo\registry
-          key: vcpkg-${{ env.VCPKG_BASELINE }}-${{ hashFiles('vcpkg.json') }}-debug-x64
+            vcpkg_installed
+            ~/.nuget/packages
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-unigram-${{ hashFiles('vcpkg.json', 'Directory.Packages.props', '**/*.csproj', '**/*.vcxproj') }}
           restore-keys: |
-            vcpkg-${{ env.VCPKG_BASELINE }}-${{ hashFiles('vcpkg.json') }}-
-
+            ${{ runner.os }}-unigram-
       - name: Crea Telegram/Constants.Secret.cs dai Secrets
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: |
-          $apiId = "${{ secrets.TELEGRAM_API_ID }}"
-          $apiHash = "${{ secrets.TELEGRAM_API_HASH }}"
-          if (-not $apiId -or -not $apiHash) { throw "Mancano TELEGRAM_API_ID / TELEGRAM_API_HASH nei Secrets." }
-          @"
+          $apiId = $env:TELEGRAM_API_ID
+          $apiHash = $env:TELEGRAM_API_HASH
+          if ([string]::IsNullOrWhiteSpace($apiId) -or [string]::IsNullOrWhiteSpace($apiHash)) {
+            Write-Warning "Secrets TELEGRAM_API_ID / TELEGRAM_API_HASH mancanti: uso valori placeholder. La build compila, ma l'app NON potra' fare login finche' non li imposti."
+            $apiId = "12345"
+            $apiHash = "placeholder_placeholder_placeholder"
+          }
+          $content = @"
           namespace Telegram
           {
               public static partial class Constants
               {
-                  public const int ApiId = $apiId;
-                  public const string ApiHash = "$apiHash";
+                  static Constants()
+                  {
+                      ApiId = $apiId;
+                      ApiHash = "$apiHash";
+                      AppChannel = "unigram";
+                  }
               }
           }
-          "@ | Set-Content -Path Telegram\Constants.Secret.cs -Encoding UTF8
-
+          "@
+          Set-Content -Path "Telegram\Constants.Secret.cs" -Value $content -Encoding UTF8
+          Write-Host "Constants.Secret.cs creato."
       - name: Importa certificato personale nel runner
         env:
           CERT_BASE64: ${{ secrets.SIGNING_CERT_BASE64 }}
           CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:CERT_BASE64) -or [string]::IsNullOrWhiteSpace($env:CERT_PASSWORD)) {
+            if ("Debug" -eq "Release" -or "false" -eq "true") {
+              throw "Per Release servono entrambi i Secrets di firma."
+            }
             Write-Host "Secrets di firma assenti: la build Debug usa la configurazione originale."
             exit 0
           }
@@ -94,13 +111,17 @@ jobs:
             [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT_BASE64))
             $password = ConvertTo-SecureString $env:CERT_PASSWORD -AsPlainText -Force
             $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password -ErrorAction Stop
+            if ($cert.Subject -ne 'CN=D89C87B4-2758-402A-8F40-3571D00882AB' -or -not $cert.HasPrivateKey) {
+              throw "Certificato non valido per il publisher o senza chiave privata."
+            }
             "SIGNING_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           } finally {
             Remove-Item $pfx -Force -ErrorAction SilentlyContinue
           }
-
       - name: Aggiorna TDLib alla versione richiesta da 13.4
         run: |
+          # Unigram 13.4 usa tipi (wallet staking, news) che il TDLib fissato dal submodule non
+          # conosce: prendo il commit 93172ce dell'8 dicembre 2026, che li contiene.
           $sha = "93172ce6bb17c9af08f74122bea92123849eb8b3"
           git -C Libraries/tdlib remote set-url origin https://github.com/tdlib/td.git
           git -C Libraries/tdlib fetch --depth 1 origin $sha
@@ -122,8 +143,7 @@ jobs:
           git -C Libraries/tdlib apply --check ../tdjson/ghost-read-receipts.patch
           if ($LASTEXITCODE -ne 0) { throw "Patch Ghost read receipts non applicabile." }
           git -C Libraries/tdlib apply ../tdjson/ghost-read-receipts.patch
-          if ($LASTEXITCODE -ne 0) { throw "Applicazione Ghost read receipts fallita." }
-
+          if ($LASTEXITCODE -ne 0) { throw "Applicazione patch Ghost read receipts fallita." }
       - name: Correggi i 3 punti di CommunityId (campo non ancora in TDLib)
         run: |
           $ErrorActionPreference = "Stop"
@@ -147,72 +167,70 @@ jobs:
                 "fullInfo.CommunityId != 0" `
                 "false"
 
-          # Qui il testo identico compare due volte (ramo privato e ramo supergruppo): si tocca
-          # solo la prima, l'unica che il compilatore segnala, usando il nome del tipo come ancora.
+          # Lo stesso testo compare due volte (ramo privato e ramo supergruppo): si tocca solo
+          # la prima, usando il nome del tipo come ancora.
           $cs = (Resolve-Path "Telegram/Services/ClientService.cs").Path
           $text = [IO.File]::ReadAllText($cs, [Text.Encoding]::UTF8)
           $anchor = "out UserFullInfo fullInfo))`r`n                {`r`n                    return fullInfo.BotVerification;"
-          if (-not $text.Contains($anchor)) {
-            $anchor = $anchor.Replace("`r`n", "`n")
-          }
-          if (-not $text.Contains($anchor)) {
-            throw "Ancora non trovata in ClientService.cs (GetBotVerificationAsync)."
-          }
-          $replacement = $anchor.Replace("return fullInfo.BotVerification;", "return fullInfo?.BotVerification;")
-          $text = $text.Replace($anchor, $replacement)
+          if (-not $text.Contains($anchor)) { $anchor = $anchor.Replace("`r`n", "`n") }
+          if (-not $text.Contains($anchor)) { throw "Ancora non trovata in ClientService.cs." }
+          $text = $text.Replace($anchor, $anchor.Replace("return fullInfo.BotVerification;", "return fullInfo?.BotVerification;"))
           [IO.File]::WriteAllText($cs, $text, (New-Object System.Text.UTF8Encoding($false)))
           Write-Host "corretto ClientService.cs"
-
-          Write-Host "correzioni applicate"
 
       - name: Build TDLib (tdjson.dll) - puo' volerci molto la prima volta
         run: |
           cd Libraries\tdjson
           powershell -ExecutionPolicy ByPass -File .\build.ps1 -arch x64
-
       - name: Compila wallet-engine
         run: |
-          $target = "x86_64-pc-windows-msvc"
+          $platform = "x64"
+          $target = if ($platform -eq "ARM64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
           $source = "$env:RUNNER_TEMP\wallet-engine"
+
           git clone https://github.com/i582/wallet-engine.git $source
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           cd $source
           git checkout 88df18f89229e1dd6da624ada8fef66906211830
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           rustup target add $target
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           cargo build --release --locked -p wallet-engine --lib --target $target
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $destination = "$env:GITHUB_WORKSPACE\Libraries\wallet-engine\x64"
+
+          $destination = "$env:GITHUB_WORKSPACE\Libraries\wallet-engine\$platform"
           New-Item -ItemType Directory -Force -Path $destination | Out-Null
           Copy-Item "target\$target\release\wallet_engine.dll" $destination -ErrorAction Stop
-
       - name: Precompila il componente Rust
         run: |
-          $target = "x86_64-pc-windows-msvc"
+          $target = if ("x64" -eq "ARM64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
           cd Libraries\nova-safe
           rustup target add $target
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo rustc --release --locked --package nova_embed_ffi --lib --crate-type staticlib --target $target --target-dir target
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Restore + Build (Debug x64)
         env:
           _CL_: /FS /wd4146
         run: |
+          $config = "Debug"
+          $platform = "x64"
           $signing = @()
           if ($env:SIGNING_THUMBPRINT) {
             $signing = @("/p:PackageCertificateKeyFile=", "/p:PackageCertificateThumbprint=$env:SIGNING_THUMBPRINT")
           }
-          msbuild Telegram.slnx /restore /t:Build /p:RestorePackagesConfig=true /p:Configuration=Debug /p:Platform=x64 /p:BuildInParallel=false /p:MultiProcessorCompilation=false /m:1 /v:m /nologo @signing
+          msbuild Telegram.slnx /restore /t:Build /p:RestorePackagesConfig=true /p:Configuration=$config /p:Platform=$platform /p:BuildInParallel=false /p:MultiProcessorCompilation=false /m:1 /v:m /nologo @signing
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Upload artifact (output build)
         uses: actions/upload-artifact@v4
-        if: success()
         with:
-          name: Prova-13.4-Debug-x64
+          name: Unigram-${{ inputs.configuration || 'Debug' }}-${{ inputs.platform || 'x64' }}
           path: |
-            Telegram/bin/**/Debug/**/*.exe
-            Telegram/bin/**/Debug/**/*.dll
+            Telegram/bin/**/${{ inputs.configuration || 'Debug' }}/**/*.exe
+            Telegram/bin/**/${{ inputs.configuration || 'Debug' }}/**/*.dll
+            **/AppPackages/**
           if-no-files-found: warn
+          retention-days: 30
