@@ -1,0 +1,86 @@
+name: Crea branch 13.4
+
+# Crea da solo il branch "ricostruita" = Telegram 13.4 + tutte le modifiche del fork.
+# Va lanciato a mano dalla scheda Actions. Non tocca develop.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  crea:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Scarica il fork con tutta la storia
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Prepara git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Scarica Telegram 13.4
+        run: |
+          git remote add up https://github.com/TelegramMessenger/Unigram.git
+          git fetch up refs/heads/develop:up-134
+          echo "13.4 = $(git rev-parse --short up-134)"
+
+      - name: Parti da 13.4 e unisci il fork
+        run: |
+          git checkout -B ricostruita up-134
+          git merge --no-commit --no-ff origin/develop || true
+
+          # I due file che il fork ha modificato e che 13.4 ha toccato:
+          # prendo la versione del fork, che contiene già entrambe le cose.
+          git checkout origin/develop -- Telegram/Services/TranslateService.cs
+          git checkout origin/develop -- Telegram/Views/MainPage.xaml.cs
+
+          git add -A
+
+          rimasti=$(git diff --name-only --diff-filter=U | wc -l)
+          echo "conflitti rimasti: $rimasti"
+          if [ "$rimasti" != "0" ]; then
+            echo "Conflitti inattesi:"
+            git diff --name-only --diff-filter=U
+            exit 1
+          fi
+
+      - name: Correggi l'accento di "Modalita Fantasma"
+        run: |
+          python3 - <<'PY'
+          p = "Telegram/Views/MainPage.xaml.cs"
+          s = open(p, encoding="utf-8").read()
+          s2 = s.replace("Modalit\u00c3\u00a0 Fantasma", "Modalit\u00e0 Fantasma")
+          open(p, "w", encoding="utf-8", newline="\n").write(s2)
+          print("correzioni:", s.count("Modalit\u00c3\u00a0 Fantasma"))
+          print("accento giusto presente:", "Modalit\u00e0 Fantasma" in s2)
+          PY
+
+      - name: Controlli
+        run: |
+          set -e
+          test "$(grep -c 'Modalità Fantasma' Telegram/Views/MainPage.xaml.cs)" -ge 2
+          ! grep -q 'ModalitÃ' Telegram/Views/MainPage.xaml.cs
+          test "$(grep -c 'GetMessageText' Telegram/Services/TranslateService.cs)" -ge 1
+          test "$(grep -c 'Ghost' Telegram/Services/ClientService.cs)" -ge 30
+          test -f Telegram/Services/AmoledTheme.cs
+          test -f Libraries/tdjson/ghost-offline.patch
+          test -f Libraries/tdjson/ghost-read-receipts.patch
+          test -f .github/workflows/build-portable.yml
+          git add -A
+          echo "controlli superati"
+
+      - name: Salva il commit
+        run: |
+          git commit -m "13.4 con le modifiche del fork" || echo "niente da salvare"
+
+      - name: Pubblica il branch
+        run: |
+          git push --force origin ricostruita
+          echo "branch ricostruita pubblicato"
