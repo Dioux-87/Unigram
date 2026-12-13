@@ -1318,9 +1318,8 @@ namespace Telegram.Services
         }
 
         /// <summary>
-        /// Sending or reacting also means the chat is open and everything in it has been seen,
-        /// so the whole unread tail is reported - not only the last message, which in a quick
-        /// exchange can already be one of ours (and reading our own message reports nothing).
+        /// Reports the read of the chat to the server, for when the user has just sent something
+        /// or reacted: at that point the conversation up to now has plainly been seen.
         /// </summary>
         private void GhostReadChat(long chatId, MessageSource source)
         {
@@ -1329,20 +1328,10 @@ namespace Telegram.Services
                 return;
             }
 
-            var ids = new List<long>();
-            if (!chat.LastMessage.IsOutgoing)
-            {
-                ids.Add(chat.LastMessage.Id);
-            }
-
-            if (ids.Count < 1)
-            {
-                // Nothing incoming to report: in a quick back and forth the last message can
-                // already be one of ours, and reading our own message reports nothing.
-                return;
-            }
-
-            ViewMessagesForced(chatId, null, ids.ToArray(), source);
+            // The last message, ours or not: it is newer than the last one marked as read, and
+            // TDLib works out from it which messages the server should be told about (for an
+            // outgoing one that is simply the conversation before it).
+            ViewMessagesForced(chatId, null, new[] { chat.LastMessage.Id }, source);
         }
 
         public void RefreshGhostOffline()
