@@ -39,6 +39,12 @@
                     <CheckBox IsChecked="{x:Bind ViewModel.GhostBlockOnline, Mode=TwoWay}"
                               Content="Non inviare stato online"
                               Style="{StaticResource SettingsCheckBoxStyle}" />
+                    <CheckBox IsChecked="{x:Bind ViewModel.GhostAutoReadOnSend, Mode=TwoWay}"
+                              Content="Segna i messaggi come letti dopo l'invio"
+                              Style="{StaticResource SettingsCheckBoxStyle}" />
+                    <CheckBox IsChecked="{x:Bind ViewModel.GhostAutoReadOnReaction, Mode=TwoWay}"
+                              Content="Segna come letto anche alla reazione"
+                              Style="{StaticResource SettingsCheckBoxStyle}" />
                 </controls:HeaderedControl>
 
                 <controls:HeaderedControl Header="Funzioni Extra"
