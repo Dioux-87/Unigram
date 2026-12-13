@@ -66,6 +66,7 @@ namespace Telegram.ViewModels
             else
             {
                 ClientService.Send(new AddMessageReaction(message.ChatId, message.Id, reaction, false, false));
+                ClientService.GhostReadAfterReaction(message.ChatId);
             }
         }
 
