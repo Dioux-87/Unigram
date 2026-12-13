@@ -1,4 +1,4 @@
-﻿//
+//
 // Copyright (c) Fela Ameghino 2015-2026
 //
 // Distributed under the GNU General Public License v3.0. (See accompanying
@@ -1058,6 +1058,7 @@ namespace Telegram.ViewModels
             else if (function is SendMessage sendMessage)
             {
                 ContinueSendMessage(sendMessage.Options);
+                GhostReadAfterSending(sendMessage.ChatId);
             }
             else if (function is SendMessageAlbum sendMessageAlbum)
             {
@@ -1066,6 +1067,7 @@ namespace Telegram.ViewModels
             else if (function is ForwardMessages forwardMessages)
             {
                 ContinueSendMessage(forwardMessages.Options);
+                GhostReadAfterSending(forwardMessages.ChatId);
             }
 
             return response;
@@ -1392,6 +1394,18 @@ namespace Telegram.ViewModels
 
             var maxLength = ClientService.Options.MessageTextLengthMax;
             return length > maxLength ? (int)Math.Ceiling(length / (double)maxLength) : 1;
+        }
+
+        /// <summary>
+        /// Ghost Mode: a chat the user has just written in is marked read on the server too,
+        /// unless they turned that off in Funzioni Extra.
+        /// </summary>
+        private void GhostReadAfterSending(long chatId)
+        {
+            if (chatId != 0)
+            {
+                ClientService.GhostReadAfterSending(chatId);
+            }
         }
 
         protected virtual Task AfterSendMessageAsync()
