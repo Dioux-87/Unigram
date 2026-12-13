@@ -127,7 +127,7 @@ index 15a0373..6f49c94 100644
  
    if (log_event_id == 0 && G()->use_message_database() && !skip_log_event) {
 diff --git a/td/telegram/MessagesManager.cpp b/td/telegram/MessagesManager.cpp
-index 68998f3..347c9c6 100644
+index 68998f3..2908029 100644
 --- a/td/telegram/MessagesManager.cpp
 +++ b/td/telegram/MessagesManager.cpp
 @@ -9338,6 +9338,11 @@ void MessagesManager::repair_channel_server_unread_count(Dialog *d) {
@@ -142,22 +142,45 @@ index 68998f3..347c9c6 100644
    if (d->last_read_inbox_message_id >= d->last_new_message_id) {
      // all messages are already read
      return;
-@@ -16689,6 +16694,14 @@ Status MessagesManager::view_messages(DialogId dialog_id, vector<MessageId> mess
+@@ -16689,6 +16694,18 @@ Status MessagesManager::view_messages(DialogId dialog_id, vector<MessageId> mess
    }
    bool is_dialog_history = source == MessageSource::DialogHistory || source == MessageSource::MessageThreadHistory ||
                             source == MessageSource::ForumTopicHistory || source == MessageSource::MonoforumHistory;
 +  if (force_read && G()->get_option_boolean("x_ghost_hide_read_receipts")) {
-+    // Unigram Ghost: the app is asking for a receipt it wants the server to see, so a token is
-+    // left here for read_history_on_server_impl, which runs seconds later and only knows the
-+    // chat. Passive reads never come through this branch, so they stay hidden.
-+    G()->set_option_integer("x_ghost_force_read_pending",
-+                            G()->get_option_integer("x_ghost_force_read_pending", 0) + 1);
++    // Unigram Ghost: the app is asking for a receipt it wants the server to see. Two tokens are
++    // left here, because the receipt has two gates to pass later on: read_dialog_inbox, which
++    // returns early when the messages already look read locally (they do, Ghost Mode marked
++    // them as such), and read_history_on_server_impl, which runs seconds later and only knows
++    // the chat. Passive reads never come through this branch, so they stay hidden.
++    auto ghost_force_read_count = G()->get_option_integer("x_ghost_force_read_pending", 0) + 1;
++    G()->set_option_integer("x_ghost_force_read_pending", ghost_force_read_count);
++    G()->set_option_integer("x_ghost_force_read_skip_read_check",
++                            G()->get_option_integer("x_ghost_force_read_skip_read_check", 0) + 1);
 +  }
 +
    bool need_read = force_read || is_dialog_history;
    bool need_read_reactions = need_read || source == MessageSource::HistoryPreview;
    bool need_update_view_count = is_dialog_history || source == MessageSource::HistoryPreview ||
-@@ -17882,6 +17895,22 @@ void MessagesManager::read_history_on_server_impl(Dialog *d, MessageId max_messa
+@@ -17069,8 +17086,17 @@ void MessagesManager::read_dialog_inbox(Dialog *d, MessageId max_message_id) {
+   CHECK(d != nullptr);
+   CHECK(max_message_id.is_valid());
+   CHECK(max_message_id.is_server() || max_message_id.is_local());
++  auto ghost_skip_read_check = G()->get_option_integer("x_ghost_force_read_skip_read_check", 0);
+   if (max_message_id <= d->last_read_inbox_message_id) {
+-    return;
++    if (ghost_skip_read_check <= 0) {
++      return;
++    }
++
++    // Unigram Ghost: this read was asked for by the app, and locally it looks done already
++    // because Ghost Mode marks everything as read without telling anyone. Carrying on is what
++    // turns it into a receipt for the server.
++    G()->set_option_integer("x_ghost_force_read_skip_read_check", ghost_skip_read_check - 1);
++    LOG(INFO) << "Ghost mode: forced read in " << d->dialog_id << " up to " << max_message_id;
+   }
+ 
+   const MessageId last_read_message_id = max_message_id;
+@@ -17882,6 +17908,22 @@ void MessagesManager::read_history_on_server_impl(Dialog *d, MessageId max_messa
    CHECK(max_message_id == MessageId() || max_message_id.is_valid());
    auto dialog_id = d->dialog_id;
  
@@ -180,7 +203,7 @@ index 68998f3..347c9c6 100644
    {
      auto message_id = d->last_read_inbox_message_id;
      if (dialog_id.get_type() != DialogType::SecretChat) {
-@@ -17951,6 +17980,12 @@ void MessagesManager::read_message_thread_history_on_server_impl(Dialog *d, Mess
+@@ -17951,6 +17993,12 @@ void MessagesManager::read_message_thread_history_on_server_impl(Dialog *d, Mess
    auto dialog_id = d->dialog_id;
    CHECK(dialog_id.get_type() == DialogType::Channel);
  
