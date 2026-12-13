@@ -522,8 +522,6 @@ namespace Telegram.Services
         // Per-account conservative badge suppression. Never changes TDLib read state.
         private readonly ConcurrentDictionary<long, long> _ghostViewedLastMessage = new();
 
-        // Turns x_ghost_force_read_on_reply back off after the one read it was set for.
-        private int _ghostForceReadGeneration;
         // In-progress exact-count bookkeeping; never used to change displayed counts yet.
         private readonly ConcurrentDictionary<long, GhostUnreadSnapshot> _ghostUnreadSnapshots = new();
 
@@ -578,17 +576,11 @@ namespace Telegram.Services
         /// receipts. Used when the read follows something the user did (a sent message, a
         /// reaction), which every other client reports too.
         ///
-        /// The option stays on for one read only: TDLib delays the request by a couple of
-        /// seconds, so it is turned back off from a timer rather than right away.
+        /// Nothing has to be armed or disarmed here: TDLib sees force_read on this single
+        /// request and lets the matching receipt out, while every other read stays hidden.
         /// </summary>
         public void ViewMessagesForced(long chatId, MessageTopic topicId, Vector<long> messageIds, MessageSource source)
         {
-            if (AppSettings.GhostMode && AppSettings.GhostBlockRead)
-            {
-                _client.Send(new SetOption("x_ghost_force_read_on_reply", new OptionValueBoolean(true)));
-                _ = ResetGhostForceReadAsync();
-            }
-
             ViewMessages(chatId, topicId, messageIds, source, true);
         }
 
@@ -1325,6 +1317,11 @@ namespace Telegram.Services
             GhostReadChat(chatId, new MessageSourceChatHistory());
         }
 
+        /// <summary>
+        /// Sending or reacting also means the chat is open and everything in it has been seen,
+        /// so the whole unread tail is reported - not only the last message, which in a quick
+        /// exchange can already be one of ours (and reading our own message reports nothing).
+        /// </summary>
         private void GhostReadChat(long chatId, MessageSource source)
         {
             if (!TryGetChat(chatId, out var chat) || chat.LastMessage == null || chat.ViewAsTopics)
@@ -1332,30 +1329,20 @@ namespace Telegram.Services
                 return;
             }
 
-            if (chat.LastMessage.IsOutgoing)
+            var ids = new List<long>();
+            if (!chat.LastMessage.IsOutgoing)
             {
+                ids.Add(chat.LastMessage.Id);
+            }
+
+            if (ids.Count < 1)
+            {
+                // Nothing incoming to report: in a quick back and forth the last message can
+                // already be one of ours, and reading our own message reports nothing.
                 return;
             }
 
-            ViewMessagesForced(chatId, null, new[] { chat.LastMessage.Id }, source);
-        }
-
-        /// <summary>
-        /// TDLib delays read requests by a couple of seconds, so x_ghost_force_read_on_reply
-        /// stays on for a while and is then switched off again. The generation makes overlapping
-        /// calls harmless: only the newest one is allowed to switch it off.
-        /// </summary>
-        private async Task ResetGhostForceReadAsync()
-        {
-            var generation = ++_ghostForceReadGeneration;
-
-            await Task.Delay(TimeSpan.FromSeconds(15));
-            if (generation != _ghostForceReadGeneration)
-            {
-                return;
-            }
-
-            _client.Send(new SetOption("x_ghost_force_read_on_reply", new OptionValueBoolean(false)));
+            ViewMessagesForced(chatId, null, ids.ToArray(), source);
         }
 
         public void RefreshGhostOffline()
