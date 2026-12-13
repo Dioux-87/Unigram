@@ -169,9 +169,8 @@ jobs:
 
       - name: Aggiorna TDLib alla versione richiesta da 13.4
         run: |
-          # Unigram 13.4 usa tipi (wallet staking, newsfeed) che il TDLib fissato dal
-          # submodule non conosce ancora. Prendo il TDLib al commit 93172ce (8 dic 2026),
-          # che li contiene, e riallineo il submodule su di esso.
+          # Unigram 13.4 usa tipi (wallet staking, news) che il TDLib fissato dal submodule non
+          # conosce: prendo il commit 93172ce dell'8 dicembre 2026, che li contiene.
           $sha = "93172ce6bb17c9af08f74122bea92123849eb8b3"
           git -C Libraries/tdlib remote set-url origin https://github.com/tdlib/td.git
           git -C Libraries/tdlib fetch --depth 1 origin $sha
@@ -179,6 +178,57 @@ jobs:
           git -C Libraries/tdlib checkout --detach $sha
           if ($LASTEXITCODE -ne 0) { throw "Checkout del TDLib aggiornato fallito." }
           git -C Libraries/tdlib log -1 --oneline
+
+      - name: Correggi i punti di CommunityId (campo non ancora in TDLib)
+        shell: bash
+        run: |
+          python - <<'PY'
+          import io, os, re, sys
+
+          def patch(path, da, a, volte=1):
+              if not os.path.exists(path):
+                  print("::error file=%s::File non trovato" % path); sys.exit(1)
+              with io.open(path, encoding="utf-8-sig", newline="") as f:
+                  text = f.read()
+              n = text.count(da)
+              if n != volte:
+                  print("::error file=%s::attese %d occorrenze, trovate %d" % (path, volte, n))
+                  sys.exit(1)
+              text = text.replace(da, a)
+              with io.open(path, "w", encoding="utf-8", newline="") as f:
+                  f.write(text)
+              print("OK   %s" % path)
+
+          patch("Telegram/Views/Users/UserEditPage.xaml.cs",
+                "fullInfo.CommunityId);", "0);")
+
+          patch("Telegram/ViewModels/Users/UserEditViewModel.cs",
+                "ClientService.TryGetCommunity(fullInfo.CommunityId, out Community community)",
+                "ClientService.TryGetCommunity(0, out Community community)")
+
+          patch("Telegram/ViewModels/Users/UserEditViewModel.cs",
+                "fullInfo.CommunityId != 0", "false")
+
+          patch("Telegram/ViewModels/Users/UserEditViewModel.cs",
+                "CommunityHelper.RemoveAsync(ClientService, NavigationService, fullInfo.CommunityId, chat)",
+                "CommunityHelper.RemoveAsync(ClientService, NavigationService, 0, chat)")
+
+          patch("Telegram/Services/ClientService.cs",
+                "communityId = userFull.CommunityId;",
+                "communityId = 0; // campo non ancora presente in TDLib")
+
+          rimasti = []
+          for p in ["Telegram/Views/Users/UserEditPage.xaml.cs",
+                    "Telegram/ViewModels/Users/UserEditViewModel.cs",
+                    "Telegram/Services/ClientService.cs"]:
+              with io.open(p, encoding="utf-8-sig") as f:
+                  for i, l in enumerate(f, 1):
+                      if "fullInfo.CommunityId" in l:
+                          rimasti.append("%s:%d" % (p, i))
+          if rimasti:
+              print("::error::Sono rimasti usi di fullInfo.CommunityId: %s" % ", ".join(rimasti)); sys.exit(1)
+          print("correzioni applicate e verificate")
+          PY
 
       - name: Applica patch TDLib richiesta da Unigram
         run: |
