@@ -70,6 +70,23 @@ namespace Telegram.Services
             set => _local.AddOrUpdateValue(ref _ghostBlockOnline, "GhostBlockOnline", value);
         }
 
+        // Ghost fork: con Ghost Mode attivo le ricevute di lettura non partono. Queste due
+        // opzioni riaprono il caso in cui la lettura e' conseguenza di una tua azione:
+        // scrivere in chat la segna come letta, e volendo anche reagire a un messaggio.
+        private static bool? _ghostAutoReadOnSend;
+        public static bool GhostAutoReadOnSend
+        {
+            get => _ghostAutoReadOnSend ??= _local.GetValueOrDefault("GhostAutoReadOnSend", true);
+            set => _local.AddOrUpdateValue(ref _ghostAutoReadOnSend, "GhostAutoReadOnSend", value);
+        }
+
+        private static bool? _ghostAutoReadOnReaction;
+        public static bool GhostAutoReadOnReaction
+        {
+            get => _ghostAutoReadOnReaction ??= _local.GetValueOrDefault("GhostAutoReadOnReaction", true);
+            set => _local.AddOrUpdateValue(ref _ghostAutoReadOnReaction, "GhostAutoReadOnReaction", value);
+        }
+
         // Ghost fork: funzioni "AyuGram-style".
         // Disattiva annunci: non chiede e non mostra messaggi sponsorizzati.
         private static bool? _disableAds;
