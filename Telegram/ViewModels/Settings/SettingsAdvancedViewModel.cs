@@ -118,6 +118,27 @@ namespace Telegram.ViewModels.Settings
             }
         }
 
+        // Le due opzioni hanno senso solo con Ghost Mode attivo e le letture nascoste.
+        public bool GhostAutoReadOnSend
+        {
+            get => AppSettings.GhostAutoReadOnSend;
+            set
+            {
+                AppSettings.GhostAutoReadOnSend = value;
+                RaisePropertyChanged();
+            }
+        }
+
+        public bool GhostAutoReadOnReaction
+        {
+            get => AppSettings.GhostAutoReadOnReaction;
+            set
+            {
+                AppSettings.GhostAutoReadOnReaction = value;
+                RaisePropertyChanged();
+            }
+        }
+
         public bool LocalPremium
         {
             get => AppSettings.LocalPremium;
