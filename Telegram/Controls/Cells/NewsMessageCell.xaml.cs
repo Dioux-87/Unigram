@@ -732,7 +732,7 @@ namespace Telegram.Controls.Cells
                 ? Strings.SponsoredMessage2Recommended
                 : Strings.SponsoredMessage2;
 
-            AdLabel.Glyph = text + "\u00A0" + Icons.MoreHorizontal;
+            AdLabel.Glyph = text + "\u00A0" + Icons.MoreHorizontalFilled14;
             AdLabel.Visibility = Visibility.Visible;
             DateLabel.Visibility = Visibility.Collapsed;
 
@@ -967,9 +967,14 @@ namespace Telegram.Controls.Cells
                 : Visibility.Collapsed;
         }
 
+        /// <summary>
+        /// Raised by Show more, for the list to reveal the rest with the rows around it.
+        /// </summary>
+        public event EventHandler<NewsFeedEntry> MoreClick;
+
         private void More_Click(object sender, RoutedEventArgs e)
         {
-            ShowMore();
+            MoreClick?.Invoke(this, _entry);
         }
 
         /// <summary>

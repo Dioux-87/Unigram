@@ -685,6 +685,7 @@
     <Compile Include="Services\Calls\VoipService.cs" />
     <Compile Include="Services\Calls\VoipVideoType.cs" />
     <Compile Include="Services\Calls\VoipGroupCall.cs" />
+    <Compile Include="Services\Calls\OpusDnnWeights.cs" />
     <Compile Include="Services\ForumTopicService.cs" />
     <Compile Include="Td\Api\ErrorStarsNeeded.cs" />
     <Compile Include="Td\Api\InputMessageReplyToTopicMessage.cs" />
@@ -5542,10 +5543,6 @@
     </ProjectReference>
   </ItemGroup>
   <PropertyGroup>
-    <!-- OpenSSL is the one copied dependency whose file name carries the architecture. -->
-    <OpenSSLPlatform>-$(Platform)</OpenSSLPlatform>
-  </PropertyGroup>
-  <PropertyGroup>
     <!-- Which JSON parser the app is built with, and it is one or the other: a second set for the
          same schema is ~44k lines of .NET Native compile time for something nothing calls.
            Reader  - Utf8JsonReader, what shipped for years.
@@ -5574,8 +5571,6 @@
          carries no tdjson symbols and every crash inside TDLib is unresolvable. -->
     <ReferenceCopyLocalPaths Include="$(ProjectDir)\..\Libraries\tdjson\$(TelegramVcpkgTriplet)\tdjson.pdb" />
     <ReferenceCopyLocalPaths Include="$(ProjectDir)\..\Telegram.Rust\bin\$(Platform)\wallet_engine.dll" />
-    <ReferenceCopyLocalPaths Include="$(ProjectDir)\..\Libraries\tdjson\$(TelegramVcpkgTriplet)\libcrypto-3$(OpenSSLPlatform).dll" />
-    <ReferenceCopyLocalPaths Include="$(ProjectDir)\..\Libraries\tdjson\$(TelegramVcpkgTriplet)\libssl-3$(OpenSSLPlatform).dll" />
     <ReferenceCopyLocalPaths Include="$(ProjectDir)\..\Libraries\tdjson\$(TelegramVcpkgTriplet)\zlib1.dll" />
   </ItemGroup>
   <ItemGroup>

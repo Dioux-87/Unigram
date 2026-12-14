@@ -8,12 +8,16 @@
 using System;
 using System.Numerics;
 using System.Threading.Tasks;
+using Telegram.Common;
+using Telegram.Controls;
 using Telegram.Controls.Media;
 using Telegram.Navigation;
 using Telegram.Navigation.Services;
 using Telegram.Services;
 using Windows.UI.Composition;
 using Windows.UI.Xaml;
+using Windows.UI.Xaml.Automation;
+using Windows.UI.Xaml.Automation.Peers;
 using Windows.UI.Xaml.Hosting;
 
 namespace Telegram.Views
@@ -28,12 +32,11 @@ namespace Telegram.Views
         // but not for longer than this when a request is slow.
         private static readonly TimeSpan RevealTimeout = TimeSpan.FromSeconds(2);
 
-        private static readonly TimeSpan ShowDuration = TimeSpan.FromMilliseconds(400);
-        private static readonly TimeSpan HideDuration = TimeSpan.FromMilliseconds(250);
-
         private INavigationService _navigationService;
         private IClientService _clientService;
         private IEventAggregator _aggregator;
+
+        private MasterDetailView _masterDetail;
 
         private bool _revealed;
 
@@ -77,11 +80,48 @@ namespace Telegram.Views
             UpdateTips(false);
         }
 
-        // The page is laid out only where it is seen: a single column covers it with the chat list,
-        // and the tips are not realized, or asked for anything, until it is not covered.
-        private void OnSizeChanged(object sender, SizeChangedEventArgs e)
+        // A single column lays the page out at full size under the chat list, whose background
+        // lets it show through, so it shows nothing there. The state is Unknown until the first
+        // arrange, which counts as covered, so the tips are not realized for a column that
+        // turns out to be single.
+        private bool IsCovered => _masterDetail?.CurrentState is not (MasterDetailState.Compact or MasterDetailState.Expanded);
+
+        private void OnLoaded(object sender, RoutedEventArgs e)
         {
-            if (Tips == null)
+            _masterDetail = this.GetParent<MasterDetailView>();
+
+            if (_masterDetail != null)
+            {
+                _masterDetail.ViewStateChanged += OnViewStateChanged;
+            }
+
+            UpdateCovered();
+        }
+
+        private void OnUnloaded(object sender, RoutedEventArgs e)
+        {
+            if (_masterDetail != null)
+            {
+                _masterDetail.ViewStateChanged -= OnViewStateChanged;
+                _masterDetail = null;
+            }
+        }
+
+        private void OnViewStateChanged(object sender, EventArgs e)
+        {
+            UpdateCovered();
+        }
+
+        private void UpdateCovered()
+        {
+            var covered = IsCovered;
+            LayoutRoot.Visibility = covered ? Visibility.Collapsed : Visibility.Visible;
+
+            if (covered)
+            {
+                Tips?.SetActive(false);
+            }
+            else
             {
                 UpdateTips(false);
             }
@@ -98,9 +138,14 @@ namespace Telegram.Views
             var collapsed = AppSettings.AreLandingTipsCollapsed;
             ToggleTips.Glyph = collapsed ? Icons.LightbulbFilled : Icons.Dismiss;
 
+            if (IsCovered)
+            {
+                return;
+            }
+
             if (Tips == null)
             {
-                if (collapsed || _navigationService == null || ActualWidth == 0)
+                if (collapsed || _navigationService == null)
                 {
                     ShowHideSelectChat(true);
                     return;
@@ -131,19 +176,27 @@ namespace Telegram.Views
         private void ShowHideSelectChat(bool show)
         {
             ElementComposition.GetElementVisual(SelectChat).Opacity = show ? 1 : 0;
+            UpdateSelectChatAccessibility(show);
         }
 
-        // The tips spring in from a tenth of their size and fade out flat, while the line under
-        // them cross-fades the other way.
+        // The line only fades, so a screen reader would still read it under the tips.
+        private void UpdateSelectChatAccessibility(bool show)
+        {
+            AutomationProperties.SetAccessibilityView(SelectChatText, show ? AccessibilityView.Content : AccessibilityView.Raw);
+        }
+
+        // The tips fade with a slight zoom, while the line under them cross-fades the other way.
         private void ShowHideTips(bool show, bool animate)
         {
             var tips = ElementComposition.GetElementVisual(Tips);
             var selectChat = ElementComposition.GetElementVisual(SelectChat);
 
-            var scale = show ? Vector3.One : new Vector3(0.1f, 0.1f, 1);
+            var scale = show ? Vector3.One : new Vector3(0.96f, 0.96f, 1);
 
             Tips.IsHitTestVisible = show;
-            Tips.SetActive(show);
+            Tips.SetActive(show && !IsCovered);
+
+            UpdateSelectChatAccessibility(!show);
 
             if (show)
             {
@@ -165,20 +218,11 @@ namespace Telegram.Views
             var compositor = tips.Compositor;
             var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
 
-            var duration = show ? ShowDuration : HideDuration;
+            var duration = Constants.FastAnimation;
 
             var scaleAnimation = compositor.CreateVector3KeyFrameAnimation();
+            scaleAnimation.InsertKeyFrame(1, scale);
             scaleAnimation.Duration = duration;
-
-            if (show)
-            {
-                // Overshoots slightly before settling.
-                scaleAnimation.InsertKeyFrame(1, scale, compositor.CreateCubicBezierEasingFunction(new Vector2(0.34f, 1.56f), new Vector2(0.64f, 1)));
-            }
-            else
-            {
-                scaleAnimation.InsertKeyFrame(1, scale);
-            }
 
             var opacity = compositor.CreateScalarKeyFrameAnimation();
             opacity.InsertKeyFrame(1, show ? 1 : 0);

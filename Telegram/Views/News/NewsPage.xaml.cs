@@ -113,7 +113,6 @@ namespace Telegram.Views.News
             ViewModel.Added.ReadPositionLoaded += OnReadPositionLoaded;
             ViewModel.InteractionInfoChanged += OnInteractionInfoChanged;
             ViewModel.PropertyChanged += OnViewModelPropertyChanged;
-            ViewModel.ForYou.InsertingAtTop += OnInsertingAtTop;
             ViewModel.Added.InsertingAtTop += OnInsertingAtTop;
             ViewModel.InterestsChanged += OnInterestsChanged;
             ViewModel.AdsLoaded += OnAdsLoaded;
@@ -429,7 +428,6 @@ namespace Telegram.Views.News
                 ViewModel.Added.ReadPositionLoaded -= OnReadPositionLoaded;
                 ViewModel.InteractionInfoChanged -= OnInteractionInfoChanged;
                 ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
-                ViewModel.ForYou.InsertingAtTop -= OnInsertingAtTop;
                 ViewModel.Added.InsertingAtTop -= OnInsertingAtTop;
                 ViewModel.InterestsChanged -= OnInterestsChanged;
                 ViewModel.AdsLoaded -= OnAdsLoaded;
@@ -526,6 +524,10 @@ namespace Telegram.Views.News
                 UpdateState();
                 UpdateNewPosts();
                 SchedulePlaceAds();
+            }
+            else if (e.PropertyName == nameof(NewsForYouCollection.HasNewPosts))
+            {
+                UpdateNewPosts();
             }
         }
 
@@ -700,8 +702,8 @@ namespace Telegram.Views.News
         }
 
         // Added: New posts while there are newer posts the list does not hold, otherwise how many
-        // rows above the screen are newer than the read position. For you: New posts while rows a
-        // refresh put on top are above the screen.
+        // rows above the screen are newer than the read position. For you: New posts while it offers
+        // to start over, wherever the list is.
         private void UpdateNewPosts()
         {
             var count = 0;
@@ -716,11 +718,7 @@ namespace Telegram.Views.News
                         ? -1
                         : ViewModel.CountUnseen(first);
                 }
-                else if (first == 0)
-                {
-                    ViewModel.ForYou.NewOnTop = 0;
-                }
-                else if (ViewModel.ForYou.NewOnTop > 0)
+                else if (ViewModel.ForYou.HasNewPosts)
                 {
                     count = -1;
                 }
@@ -798,9 +796,14 @@ namespace Telegram.Views.News
             visual.CenterPoint = new Vector3((float)e.NewSize.Width / 2, (float)e.NewSize.Height / 2, 0);
         }
 
+        // For you starts over, with nothing of the old list to scroll back to.
         private void NewPosts_Click(object sender, RoutedEventArgs e)
         {
-            if (ViewModel.SelectedTab == NewsFeedTab.Added && ViewModel.Added.HasNewer)
+            if (ViewModel.SelectedTab == NewsFeedTab.ForYou)
+            {
+                ViewModel.Reload();
+            }
+            else if (ViewModel.Added.HasNewer)
             {
                 ViewModel.Added.ShowNewest();
             }
@@ -862,6 +865,7 @@ namespace Telegram.Views.News
             if (args.InRecycleQueue)
             {
                 cell.AdLabelClick -= OnAdLabelClick;
+                cell.MoreClick -= OnMoreClick;
                 cell.Recycle();
                 return;
             }
@@ -875,6 +879,8 @@ namespace Telegram.Views.News
                 }
 
                 cell.AdLabelClick -= OnAdLabelClick;
+                cell.MoreClick -= OnMoreClick;
+                cell.MoreClick += OnMoreClick;
 
                 if (entry.IsSponsored)
                 {
@@ -931,7 +937,8 @@ namespace Telegram.Views.News
                 return;
             }
 
-            var cell = GetCell(entry);
+            var container = ScrollingHost.ContainerFromItem(entry) as SelectorItem;
+            var cell = container?.ContentTemplateRoot as NewsMessageCell;
 
             if (cell != null && cell.HandleClick())
             {
@@ -943,10 +950,99 @@ namespace Telegram.Views.News
                 ViewModel.OpenAd(entry, false);
             }
             // A cut post shows the rest of itself when its text is clicked, before it opens.
-            else if (cell == null || !IsTextPressed(cell) || !cell.ShowMore())
+            else if (cell == null || !IsTextPressed(cell) || !ShowMore(container, cell))
             {
                 ViewModel.Open(entry);
             }
+        }
+
+        private void OnMoreClick(object sender, NewsFeedEntry entry)
+        {
+            if (sender is NewsMessageCell cell && ScrollingHost.ContainerFromItem(entry) is SelectorItem container)
+            {
+                ShowMore(container, cell);
+            }
+        }
+
+        // The row takes its new height at once, and is cropped from the old one to it while the rows
+        // below move down along with its bottom, as in a layout switch.
+        private bool ShowMore(SelectorItem container, NewsMessageCell cell)
+        {
+            if (EndSwitch())
+            {
+                ScrollingHost.UpdateLayout();
+            }
+
+            if (ScrollingHost.ItemsPanelRoot is not ItemsStackPanel panel || _scrollViewer == null || panel.FirstCacheIndex < 0)
+            {
+                return cell.ShowMore();
+            }
+
+            var index = ScrollingHost.IndexFromContainer(container);
+            var height = (double)container.ActualSize.Y;
+            var top = container.ActualOffset.Y - _scrollViewer.VerticalOffset;
+
+            if (index < 0 || !cell.ShowMore())
+            {
+                return false;
+            }
+
+            ScrollingHost.UpdateLayout();
+
+            var offset = _scrollViewer.VerticalOffset;
+            var viewport = _scrollViewer.ViewportHeight;
+
+            var newTop = container.ActualOffset.Y - offset;
+            var newHeight = (double)container.ActualSize.Y;
+
+            var above = top - newTop;
+            var below = top + height - newTop - newHeight;
+
+            var batch = ElementComposition.GetElementVisual(panel).Compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+
+            cell.AnimateLayout(container, above, height);
+
+            for (int i = panel.FirstCacheIndex; i <= panel.LastCacheIndex; i++)
+            {
+                if (i == index || ScrollingHost.ContainerFromIndex(i) is not SelectorItem row)
+                {
+                    continue;
+                }
+
+                var shift = i < index ? above : below;
+                var rowTop = row.ActualOffset.Y - offset;
+                var rowHeight = (double)row.ActualSize.Y;
+
+                if (Math.Abs(shift) < 0.5 || (!IsSwitchVisible(rowTop, rowHeight, viewport) && !IsSwitchVisible(rowTop + shift, rowHeight, viewport)))
+                {
+                    continue;
+                }
+
+                if (row.ContentTemplateRoot is NewsMessageCell other)
+                {
+                    other.AnimateLayout(row, shift, rowHeight);
+                }
+                else
+                {
+                    AnimateMove(row, shift);
+                }
+            }
+
+            if (CaughtUp.Visibility == Visibility.Visible && Math.Abs(below) >= 0.5)
+            {
+                AnimateMove(CaughtUp, below);
+            }
+
+            _switchBatch = batch;
+            _switchBatch.Completed += OnShowMoreCompleted;
+            batch.End();
+
+            return true;
+        }
+
+        private void OnShowMoreCompleted(object sender, CompositionBatchCompletedEventArgs args)
+        {
+            EndSwitch();
         }
 
         private bool IsTextPressed(NewsMessageCell cell)
@@ -1441,6 +1537,8 @@ namespace Telegram.Views.News
                 for (int i = panel.FirstVisibleIndex; i <= last; i++)
                 {
                     var entry = items[i];
+                    entry.IsSeen = true;
+
                     if (entry.IsInterests || entry.IsSponsored)
                     {
                         continue;
@@ -2359,6 +2457,7 @@ namespace Telegram.Views.News
             }
 
             _switchBatch.Completed -= OnSwitchCompleted;
+            _switchBatch.Completed -= OnShowMoreCompleted;
             _switchBatch = null;
 
             if (ScrollingHost.ItemsPanelRoot is Panel panel)

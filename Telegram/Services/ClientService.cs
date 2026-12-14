@@ -376,6 +376,7 @@ namespace Telegram.Services
         private readonly IOptionsService _options;
         private readonly ILocaleService _locale;
         private readonly IEventAggregator _aggregator;
+        private readonly INetworkService _network;
 
         private readonly ReaderWriterDictionary<long, MessageEffect> _effects = new();
 
@@ -504,7 +505,7 @@ namespace Telegram.Services
             _runThread.Start();
         }
 
-        public ClientService(ISession session, bool online, IDeviceInfoService deviceInfoService, ISettingsService settings, ILocaleService locale, IEventAggregator aggregator, IDownloadFolderService downloadFolder)
+        public ClientService(ISession session, bool online, IDeviceInfoService deviceInfoService, ISettingsService settings, ILocaleService locale, IEventAggregator aggregator, IDownloadFolderService downloadFolder, INetworkService network)
         {
             _session = session;
             _deviceInfoService = deviceInfoService;
@@ -513,8 +514,12 @@ namespace Telegram.Services
             _options = new OptionsService(this);
             _aggregator = aggregator;
             _downloadFolder = downloadFolder;
+            _network = network;
 
             _savedMessages = new SavedMessagesTopicService(this);
+
+            // Before Initialize: an update that lands after it reads the type must find this client.
+            _network.Attach(this);
 
             Initialize(online);
         }
@@ -710,6 +715,13 @@ namespace Telegram.Services
                 // The cleanup also keeps the cache under 100 MB and 40000 files unless told otherwise.
                 _client.Send(new SetOption("storage_max_files_size", new OptionValueInteger(int.MaxValue)));
                 _client.Send(new SetOption("storage_max_file_count", new OptionValueInteger(int.MaxValue)));
+
+                // A new TDLib instance assumes Other; the first update after it sends the type itself.
+                var networkType = _network.Type;
+                if (networkType != null)
+                {
+                    _client.Send(new SetNetworkType(networkType));
+                }
 
                 _client.Send(new SetTdlibParameters(
                     useTestDc: _settings.UseTestDC,
