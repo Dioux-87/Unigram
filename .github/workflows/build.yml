@@ -44,9 +44,18 @@ on:
         required: true
         default: false
         type: boolean
-  push:
-    branches: [develop, main, master]
-  pull_request:
+  # Unigram fork: le build partono solo a mano, con Run workflow. Ogni push faceva partire
+  # una build completa da un'ora, e il credito delle Actions non e' infinito.
+  # Per riattivare l'avvio automatico basta togliere il commento alle due righe qui sotto.
+  #push:
+  #  branches: [develop]
+  #pull_request:
+
+# Una build alla volta per branch: se ne parte una nuova, quella vecchia si ferma e non
+# consuma piu' minuti.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
