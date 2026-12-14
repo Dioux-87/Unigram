@@ -1334,6 +1334,19 @@ namespace Telegram.Services
             ViewMessagesForced(chatId, null, new[] { chat.LastMessage.Id }, source);
         }
 
+        /// <summary>
+        /// Every reaction reaches the server through Send or SendAsync: the reaction buttons under
+        /// a message, the reactions picker, the emoji menu, the effects menu and the double-click
+        /// default reaction all land here, so the read receipt is reported from this one place.
+        /// </summary>
+        private void GhostReadAfterAddingReaction(Function function)
+        {
+            if (function is AddMessageReaction reaction)
+            {
+                GhostReadAfterReaction(reaction.ChatId);
+            }
+        }
+
         public void RefreshGhostOffline()
         {
             if (!AppSettings.GhostMode || !AppSettings.GhostBlockOnline)
@@ -1360,6 +1373,7 @@ namespace Telegram.Services
             }
 
             _client.Send(function, handler);
+            GhostReadAfterAddingReaction(function);
         }
 
         public Task<Object> SendAsync(Function function)
@@ -1371,6 +1385,7 @@ namespace Telegram.Services
 
             var tsc = new TaskCompletionSource<Object>(TaskCreationOptions.RunContinuationsAsynchronously);
             _client.Send(function, tsc.SetResult);
+            GhostReadAfterAddingReaction(function);
 
             return tsc.Task;
         }
