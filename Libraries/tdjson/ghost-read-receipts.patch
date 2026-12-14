@@ -127,7 +127,7 @@ index 15a0373..6f49c94 100644
  
    if (log_event_id == 0 && G()->use_message_database() && !skip_log_event) {
 diff --git a/td/telegram/MessagesManager.cpp b/td/telegram/MessagesManager.cpp
-index 68998f3..da88cbb 100644
+index 68998f3..07fa3d0 100644
 --- a/td/telegram/MessagesManager.cpp
 +++ b/td/telegram/MessagesManager.cpp
 @@ -9338,6 +9338,11 @@ void MessagesManager::repair_channel_server_unread_count(Dialog *d) {
@@ -158,21 +158,17 @@ index 68998f3..da88cbb 100644
    bool need_read = force_read || is_dialog_history;
    bool need_read_reactions = need_read || source == MessageSource::HistoryPreview;
    bool need_update_view_count = is_dialog_history || source == MessageSource::HistoryPreview ||
-@@ -17069,8 +17083,12 @@ void MessagesManager::read_dialog_inbox(Dialog *d, MessageId max_message_id) {
+@@ -17069,7 +17083,8 @@ void MessagesManager::read_dialog_inbox(Dialog *d, MessageId max_message_id) {
    CHECK(d != nullptr);
    CHECK(max_message_id.is_valid());
    CHECK(max_message_id.is_server() || max_message_id.is_local());
-+  auto ghost_skip_read_check = G()->get_option_integer("x_ghost_force_read_pending", 0);
-+  const bool ghost_forced = ghost_skip_read_check > 0;
-   if (max_message_id <= d->last_read_inbox_message_id) {
--    return;
-+    if (!ghost_forced) {
-+      return;
-+    }
+-  if (max_message_id <= d->last_read_inbox_message_id) {
++  const bool ghost_forced = G()->get_option_integer("x_ghost_force_read_pending", 0) > 0;
++  if (max_message_id <= d->last_read_inbox_message_id && !ghost_forced) {
+     return;
    }
  
-   const MessageId last_read_message_id = max_message_id;
-@@ -17087,6 +17105,29 @@ void MessagesManager::read_dialog_inbox(Dialog *d, MessageId max_message_id) {
+@@ -17087,6 +17102,30 @@ void MessagesManager::read_dialog_inbox(Dialog *d, MessageId max_message_id) {
      }
    }
  
@@ -182,8 +178,9 @@ index 68998f3..da88cbb 100644
 +  // Pointing at the message before the newest one keeps already read messages out of it and
 +  // still gives the server something to be told about.
 +  if (ghost_forced && !read_history_on_server_message_id.is_valid()) {
-+    G()->set_option_integer("x_ghost_force_read_pending", ghost_skip_read_check - 1);
-+
++    // The token is left alone here on purpose: read_history_on_server_impl is the one that
++    // spends it, and it only runs after this. Consuming it here would leave the request with
++    // nothing to pass with, and it would be dropped right before being sent.
 +    auto ghost_message_id = last_read_message_id;
 +    if (!ghost_message_id.is_server()) {
 +      ghost_message_id = ghost_message_id.get_prev_server_message_id();
@@ -202,7 +199,7 @@ index 68998f3..da88cbb 100644
    if (read_history_on_server_message_id.is_valid()) {
      // add dummy timeout to not try to repair unread_count in read_history_inbox before server request succeeds
      // the timeout will be overwritten in the read_history_on_server call
-@@ -17882,6 +17923,23 @@ void MessagesManager::read_history_on_server_impl(Dialog *d, MessageId max_messa
+@@ -17882,6 +17921,22 @@ void MessagesManager::read_history_on_server_impl(Dialog *d, MessageId max_messa
    CHECK(max_message_id == MessageId() || max_message_id.is_valid());
    auto dialog_id = d->dialog_id;
  
@@ -218,15 +215,14 @@ index 68998f3..da88cbb 100644
 +    return;
 +  }
 +  if (ghost_pending > 0) {
-+    G()->set_option_integer("x_ghost_force_read_pending", ghost_pending - 1);
++    G()->set_option_integer("x_ghost_force_read_pending", 0);
 +    LOG(INFO) << "Ghost mode: sending the read receipt requested by the user in " << dialog_id;
 +  }
-+  G()->set_option_integer("x_ghost_force_read_pending", 0);
 +
    {
      auto message_id = d->last_read_inbox_message_id;
      if (dialog_id.get_type() != DialogType::SecretChat) {
-@@ -17951,6 +18009,12 @@ void MessagesManager::read_message_thread_history_on_server_impl(Dialog *d, Mess
+@@ -17951,6 +18006,12 @@ void MessagesManager::read_message_thread_history_on_server_impl(Dialog *d, Mess
    auto dialog_id = d->dialog_id;
    CHECK(dialog_id.get_type() == DialogType::Channel);
  
