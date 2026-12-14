@@ -1,5 +1,5 @@
 diff --git a/td/telegram/DialogAction.h b/td/telegram/DialogAction.h
-index 7d235bc..6ac53c3 100644
+index 7d235bc83..6ac53c375 100644
 --- a/td/telegram/DialogAction.h
 +++ b/td/telegram/DialogAction.h
 @@ -102,6 +102,12 @@ class DialogAction {
@@ -16,7 +16,7 @@ index 7d235bc..6ac53c3 100644
  
    static DialogAction get_typing_action();
 diff --git a/td/telegram/DialogActionManager.cpp b/td/telegram/DialogActionManager.cpp
-index bc64776..25d7bb7 100644
+index bc6477681..25d7bb754 100644
 --- a/td/telegram/DialogActionManager.cpp
 +++ b/td/telegram/DialogActionManager.cpp
 @@ -352,6 +352,11 @@ void DialogActionManager::send_update_chat_action(DialogId dialog_id, MessageId
@@ -31,103 +31,8 @@ index bc64776..25d7bb7 100644
    bool as_business = business_connection_id.is_valid();
    if (as_business) {
      TRY_STATUS_PROMISE(promise,
-diff --git a/td/telegram/ForumTopicManager.cpp b/td/telegram/ForumTopicManager.cpp
-index 7864efa..b2a0f15 100644
---- a/td/telegram/ForumTopicManager.cpp
-+++ b/td/telegram/ForumTopicManager.cpp
-@@ -647,10 +647,15 @@ void ForumTopicManager::read_forum_topic_messages(DialogId dialog_id, ForumTopic
-   bool need_update = false;
-   if (topic->topic_->update_last_read_inbox_message_id(last_read_inbox_message_id, -1)) {
-     need_update = true;
--    auto max_message_id = last_read_inbox_message_id.get_prev_server_message_id();
--    LOG(INFO) << "Send read topic history request in topic of " << forum_topic_id << " in " << dialog_id << " up to "
--              << max_message_id;
--    td_->create_handler<ReadForumTopicQuery>()->send(dialog_id, forum_topic_id, max_message_id);
-+    // Unigram Ghost: keep the local per-topic read state, drop only the receipt.
-+    if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
-+      LOG(INFO) << "Ghost mode: suppressed read topic request in topic of " << forum_topic_id << " in " << dialog_id;
-+    } else {
-+      auto max_message_id = last_read_inbox_message_id.get_prev_server_message_id();
-+      LOG(INFO) << "Send read topic history request in topic of " << forum_topic_id << " in " << dialog_id << " up to "
-+                << max_message_id;
-+      td_->create_handler<ReadForumTopicQuery>()->send(dialog_id, forum_topic_id, max_message_id);
-+    }
-   }
-   if (need_update) {
-     on_forum_topic_changed(dialog_id, topic);
-diff --git a/td/telegram/MessageQueryManager.cpp b/td/telegram/MessageQueryManager.cpp
-index 15a0373..6f49c94 100644
---- a/td/telegram/MessageQueryManager.cpp
-+++ b/td/telegram/MessageQueryManager.cpp
-@@ -5576,6 +5576,12 @@ void MessageQueryManager::get_personal_chat_history(UserId user_id, int32 limit,
- 
- void MessageQueryManager::read_all_topic_mentions_on_server(DialogId dialog_id, ForumTopicId forum_topic_id,
-                                                             uint64 log_event_id, Promise<Unit> &&promise) {
-+  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
-+    // Unigram Ghost: TDLib must not clear this counter on the server either.
-+    LOG(INFO) << "Ghost mode: suppressed reading all mentions request";
-+    return promise.set_value(Unit());
-+  }
-+
-   AffectedHistoryQuery query = [td = td_, forum_topic_id](DialogId dialog_id,
-                                                           Promise<AffectedHistory> &&query_promise) {
-     td->create_handler<ReadMentionsQuery>(std::move(query_promise))->send(dialog_id, forum_topic_id);
-@@ -5606,6 +5612,12 @@ uint64 MessageQueryManager::save_read_all_dialog_mentions_on_server_log_event(Di
- 
- void MessageQueryManager::read_all_dialog_mentions_on_server(DialogId dialog_id, uint64 log_event_id,
-                                                              Promise<Unit> &&promise) {
-+  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
-+    // Unigram Ghost: TDLib must not clear this counter on the server either.
-+    LOG(INFO) << "Ghost mode: suppressed reading all mentions request";
-+    return promise.set_value(Unit());
-+  }
-+
-   if (log_event_id == 0 && G()->use_message_database()) {
-     log_event_id = save_read_all_dialog_mentions_on_server_log_event(dialog_id);
-   }
-@@ -5651,6 +5663,12 @@ uint64 MessageQueryManager::save_read_all_dialog_reactions_on_server_log_event(D
- 
- void MessageQueryManager::read_all_dialog_reactions_on_server(DialogId dialog_id, uint64 log_event_id,
-                                                               Promise<Unit> &&promise) {
-+  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
-+    // Unigram Ghost: TDLib must not clear this counter on the server either.
-+    LOG(INFO) << "Ghost mode: suppressed reading all reactions request";
-+    return promise.set_value(Unit());
-+  }
-+
-   if (log_event_id == 0 && G()->use_message_database()) {
-     log_event_id = save_read_all_dialog_reactions_on_server_log_event(dialog_id);
-   }
-@@ -5702,6 +5720,12 @@ uint64 MessageQueryManager::save_read_all_dialog_poll_votes_on_server_log_event(
- 
- void MessageQueryManager::read_all_dialog_poll_votes_on_server(DialogId dialog_id, ForumTopicId forum_topic_id,
-                                                                uint64 log_event_id, Promise<Unit> &&promise) {
-+  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
-+    // Unigram Ghost: TDLib must not clear this counter on the server either.
-+    LOG(INFO) << "Ghost mode: suppressed reading all poll votes request";
-+    return promise.set_value(Unit());
-+  }
-+
-   if (log_event_id == 0 && G()->use_message_database()) {
-     log_event_id = save_read_all_dialog_poll_votes_on_server_log_event(dialog_id, forum_topic_id);
-   }
-@@ -5755,6 +5779,14 @@ void MessageQueryManager::read_message_contents_on_server(DialogId dialog_id, ve
-                                                           bool skip_log_event) {
-   CHECK(!message_ids.empty());
- 
-+  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
-+    // Unigram Ghost: opening a voice/video note, a reaction or a poll vote is not reported.
-+    // The promise is completed so the caller's local bookkeeping still runs.
-+    LOG(INFO) << "Ghost mode: suppressed reading contents of " << message_ids << " in " << dialog_id;
-+    promise.set_value(Unit());
-+    return;
-+  }
-+
-   LOG(INFO) << "Read contents of " << message_ids << " in " << dialog_id << " on server";
- 
-   if (log_event_id == 0 && G()->use_message_database() && !skip_log_event) {
 diff --git a/td/telegram/MessagesManager.cpp b/td/telegram/MessagesManager.cpp
-index 68998f3..07fa3d0 100644
+index 68998f325..91df9e7ec 100644
 --- a/td/telegram/MessagesManager.cpp
 +++ b/td/telegram/MessagesManager.cpp
 @@ -9338,6 +9338,11 @@ void MessagesManager::repair_channel_server_unread_count(Dialog *d) {
@@ -222,21 +127,8 @@ index 68998f3..07fa3d0 100644
    {
      auto message_id = d->last_read_inbox_message_id;
      if (dialog_id.get_type() != DialogType::SecretChat) {
-@@ -17951,6 +18006,12 @@ void MessagesManager::read_message_thread_history_on_server_impl(Dialog *d, Mess
-   auto dialog_id = d->dialog_id;
-   CHECK(dialog_id.get_type() == DialogType::Channel);
- 
-+  // Unigram Ghost: comments and message threads are read through messages.readDiscussion.
-+  if (G()->get_option_boolean("x_ghost_hide_read_receipts")) {
-+    LOG(INFO) << "Ghost mode: suppressed thread read request in " << dialog_id;
-+    return;
-+  }
-+
-   const Message *m = get_message_force(d, top_thread_message_id, "read_message_thread_history_on_server_impl");
-   if (m != nullptr) {
-     auto message_id = m->reply_info.last_read_inbox_message_id_.get_prev_server_message_id();
 diff --git a/td/telegram/SecretChatsManager.cpp b/td/telegram/SecretChatsManager.cpp
-index d050905..d805bfd 100644
+index d05090596..d805bfd9c 100644
 --- a/td/telegram/SecretChatsManager.cpp
 +++ b/td/telegram/SecretChatsManager.cpp
 @@ -132,6 +132,11 @@ void SecretChatsManager::send_message_action(SecretChatId secret_chat_id,
@@ -252,7 +144,7 @@ index d050905..d805bfd 100644
    auto safe_promise = SafePromise<>(std::move(promise), Status::Error(400, "Can't find secret chat"));
    send_closure(actor, &SecretChatActor::send_read_history, date, std::move(safe_promise));
 diff --git a/td/telegram/StoryManager.cpp b/td/telegram/StoryManager.cpp
-index 8a28a12..d971b5a 100644
+index 8a28a129f..d971b5adf 100644
 --- a/td/telegram/StoryManager.cpp
 +++ b/td/telegram/StoryManager.cpp
 @@ -3668,6 +3668,11 @@ uint64 StoryManager::save_read_stories_on_server_log_event(DialogId dialog_id, S
