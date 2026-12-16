@@ -5,9 +5,11 @@
 // file LICENSE or copy at https://www.gnu.org/licenses/gpl-3.0.txt)
 //
 
+using Microsoft.Graphics.Canvas.Geometry;
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Threading;
 using System.Threading.Tasks;
 using Telegram.Common;
 using Telegram.Controls.Cells;
@@ -34,7 +36,8 @@ namespace Telegram.Controls
 {
     /// <summary>
     /// The tips shown in the detail pane while no chat is open: one card at a time, stepped through
-    /// with the buttons under it, each carrying the setting it talks about.
+    /// with the buttons under it, each carrying the setting it talks about. Nothing here is a tab
+    /// stop, the button that toggles the tips included: they are in the way of screen reader users.
     /// </summary>
     public sealed partial class LandingTips : UserControl
     {
@@ -53,6 +56,8 @@ namespace Telegram.Controls
         private const float Slide = 50;
 
         private static readonly TimeSpan StepDuration = TimeSpan.FromMilliseconds(300);
+
+        private static int _instances;
 
         private readonly Grid[] _cards;
         private readonly TextBlock[] _titles;
@@ -75,6 +80,7 @@ namespace Telegram.Controls
         public LandingTips()
         {
             InitializeComponent();
+            InitializeGroups();
 
             _cards = new[] { AppearanceCard, StickersCard, ChatsCard };
             _titles = new[] { AppearanceTitle, StickersTitle, ChatsTitle };
@@ -87,6 +93,19 @@ namespace Telegram.Controls
                 ElementCompositionPreview.SetIsTranslationEnabled(_cards[i], true);
                 _cards[i].Visibility = i == _index ? Visibility.Visible : Visibility.Collapsed;
             }
+        }
+
+        // Group names are shared by the whole view, and checking a radio button looks up the root of
+        // every other checked one in its group. For the tips of a page that is gone that root may be
+        // collected but not released yet, and IsChecked then throws E_FAIL: no two instances can share
+        // a name, so it is not set in XAML.
+        private void InitializeGroups()
+        {
+            var instance = Interlocked.Increment(ref _instances);
+
+            ThemeSystem.GroupName = ThemeDark.GroupName = ThemeLight.GroupName = "LandingTipsTheme" + instance;
+            SuggestNone.GroupName = SuggestInstalled.GroupName = SuggestAll.GroupName = "LandingTipsSuggest" + instance;
+            ChatsPopular.GroupName = ChatsSearched.GroupName = ChatsClosed.GroupName = "LandingTipsChats" + instance;
         }
 
         public void Initialize(INavigationService navigationService)
@@ -152,7 +171,7 @@ namespace Telegram.Controls
             Announce(sender as UIElement);
         }
 
-        // Focus stays on the button, so nothing else tells a screen reader that the card changed.
+        // Nothing else tells a screen reader that the card changed.
         private void Announce(UIElement source)
         {
             var peer = FrameworkElementAutomationPeer.CreatePeerForElement(source);
@@ -209,8 +228,8 @@ namespace Telegram.Controls
             return animation;
         }
 
-        // A card that is not showing is collapsed once it has faded: out of the tab order, and its
-        // stickers out of the viewport.
+        // A card that is not showing is collapsed once it has faded: out of reach of a screen
+        // reader, and its stickers out of the viewport.
         private void StepBatch_Completed(object sender, CompositionBatchCompletedEventArgs args)
         {
             if (sender is CompositionScopedBatch batch)
@@ -231,7 +250,8 @@ namespace Telegram.Controls
         {
             var hyperlink = new Hyperlink
             {
-                UnderlineStyle = UnderlineStyle.None
+                UnderlineStyle = UnderlineStyle.None,
+                IsTabStop = false
             };
 
             block.Inlines.Clear();
@@ -263,10 +283,32 @@ namespace Telegram.Controls
             _appearance = _navigationService.Session.Resolve<SettingsAppearanceViewModel>();
             _appearance.NavigationService = _navigationService;
 
-            await _appearance.NavigatedToAsync(null, NavigationMode.New, new NavigationState());
+            // Only a theme that remembers a wallpaper has anything to wait for.
+            var loading = _appearance.NavigatedToAsync(null, NavigationMode.New, new NavigationState());
+            if (loading.IsCompleted is false)
+            {
+                ShowThemesSkeleton();
+            }
+
+            await loading;
 
             Themes.ItemsSource = _appearance.ChatThemes;
             SyncSelectedTheme();
+
+            VisualUtilities.HideSkeleton(Themes);
+        }
+
+        // The cells as the list lays them out, the last one cut by the edge of the card.
+        private void ShowThemesSkeleton()
+        {
+            var shapes = new CanvasGeometry[4];
+
+            for (int i = 0; i < shapes.Length; i++)
+            {
+                shapes[i] = CanvasGeometry.CreateRoundedRectangle(null, 16 + i * 91, 0, 87, 104, 4, 4);
+            }
+
+            VisualUtilities.SetSkeleton(Themes, new Vector2(318, 104), shapes);
         }
 
         private void SyncSelectedTheme()
@@ -321,13 +363,7 @@ namespace Telegram.Controls
             if (args.Item is ChatThemeViewModel theme)
             {
                 content.Update(theme);
-                AutomationProperties.SetName(args.ItemContainer, theme.Type switch
-                {
-                    ChatThemeEmoji emoji => emoji.Name,
-                    ChatThemeGift gift => gift.GiftTheme.Gift.ToName(),
-                    _ => Strings.ChatNoTheme
-                });
-
+                AutomationProperties.SetName(args.ItemContainer, theme.ToName());
                 args.Handled = true;
             }
         }
@@ -338,9 +374,9 @@ namespace Telegram.Controls
             var system = AppSettings.Appearance.NightMode == NightMode.System;
             var dark = NightModeService.Current.IsDarkTheme();
 
-            ThemeSystem.IsChecked = system;
-            ThemeDark.IsChecked = !system && dark;
-            ThemeLight.IsChecked = !system && !dark;
+            ToggleHelper.SetIsChecked(ThemeSystem, system);
+            ToggleHelper.SetIsChecked(ThemeDark, !system && dark);
+            ToggleHelper.SetIsChecked(ThemeLight, !system && !dark);
         }
 
         private void ThemeSystem_Click(object sender, RoutedEventArgs e)
@@ -391,6 +427,8 @@ namespace Telegram.Controls
 
         private async Task LoadStickerSetsAsync()
         {
+            ShowStickerSetsSkeleton();
+
             var response = await _clientService.SendAsync(new GetTrendingStickerSets(new StickerTypeRegular(), 0, StickerSetsLimit));
             if (response is TrendingStickerSets trending)
             {
@@ -408,15 +446,30 @@ namespace Telegram.Controls
 
                 StickerSets.ItemsSource = sets;
             }
+
+            VisualUtilities.HideSkeleton(StickerSetsSkeleton);
+        }
+
+        private void ShowStickerSetsSkeleton()
+        {
+            var shapes = new CanvasGeometry[StickerSetsLimit * 2];
+
+            for (int i = 0; i < StickerSetsLimit; i++)
+            {
+                shapes[i * 2] = CanvasGeometry.CreateRoundedRectangle(null, 12 + i * 96, 4, 72, 72, 8, 8);
+                shapes[i * 2 + 1] = CanvasGeometry.CreateRoundedRectangle(null, 20 + i * 96, 84, 56, 12, 4, 4);
+            }
+
+            VisualUtilities.SetSkeleton(StickerSetsSkeleton, new Vector2(286, 102), shapes);
         }
 
         private void UpdateSuggestOptions()
         {
             var mode = AppSettings.Stickers.SuggestionMode;
 
-            SuggestNone.IsChecked = mode == StickersSuggestionMode.None;
-            SuggestInstalled.IsChecked = mode == StickersSuggestionMode.Installed;
-            SuggestAll.IsChecked = mode == StickersSuggestionMode.All;
+            ToggleHelper.SetIsChecked(SuggestNone, mode == StickersSuggestionMode.None);
+            ToggleHelper.SetIsChecked(SuggestInstalled, mode == StickersSuggestionMode.Installed);
+            ToggleHelper.SetIsChecked(SuggestAll, mode == StickersSuggestionMode.All);
         }
 
         private void SuggestNone_Click(object sender, RoutedEventArgs e)
@@ -573,6 +626,8 @@ namespace Telegram.Controls
                     : _chatsFilter;
             }
 
+            // Collapsed until here: which filters there are is only known once the chats load.
+            ChatsFilters.Visibility = Visibility.Visible;
             ChatsFilters.ColumnDefinitions.Clear();
 
             var column = 0;
@@ -599,7 +654,7 @@ namespace Telegram.Controls
             Grid.SetColumn(button, column++);
 
             button.Visibility = Visibility.Visible;
-            button.IsChecked = filter == _chatsFilter;
+            ToggleHelper.SetIsChecked(button, filter == _chatsFilter);
         }
 
         private void ChatsPopular_Click(object sender, RoutedEventArgs e)
@@ -672,7 +727,7 @@ namespace Telegram.Controls
 
     /// <summary>
     /// A row of options that a screen reader treats as one named group: a plain panel has no
-    /// automation peer, so tabbing onto an option would say its label and nothing about what it sets.
+    /// automation peer, so moving onto an option would say its label and nothing about what it sets.
     /// </summary>
     public partial class LandingTipsOptions : Grid
     {

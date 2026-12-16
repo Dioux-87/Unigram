@@ -662,6 +662,7 @@
     <Compile Include="Entities\VideoGeneration.cs" />
     <Compile Include="Services\Calls\VoipCallBase.cs" />
     <Compile Include="Services\Calls\VoipCoordinator.cs" />
+    <Compile Include="Services\Calls\VoipGroupCallInvitations.cs" />
     <Compile Include="Services\Calls\VoipGroupCallParticipants.cs" />
     <Compile Include="Services\Calls\VoipCall.cs" />
     <Compile Include="Services\Calls\VoipCallEventArgs.cs" />
@@ -4095,6 +4096,10 @@
     <Page Include="Themes\ScrollBar_themeresources.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="Themes\ScrollBar_themeresources_v1.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
     </Page>
     <Page Include="Themes\ScrollViewer_themeresources.xaml">
       <Generator>MSBuild:Compile</Generator>

@@ -52,6 +52,13 @@ namespace Telegram.Services.Settings
             set => AddOrUpdateValue(ref _analyzerTextLayout, "AnalyzerTextLayout", value);
         }
 
+        private bool? _legacyScrollBars;
+        public bool LegacyScrollBars
+        {
+            get => _legacyScrollBars ??= GetValueOrDefault("LegacyScrollBars", false);
+            set => AddOrUpdateValue(ref _legacyScrollBars, "LegacyScrollBars", value);
+        }
+
         private bool? _disableDatabase;
         public bool DisableDatabase
         {
@@ -85,6 +92,13 @@ namespace Telegram.Services.Settings
         {
             get => _lastUpdateVersion ??= GetValueOrDefault("LastUpdateVersion", 0);
             set => AddOrUpdateValue(ref _lastUpdateVersion, "LastUpdateVersion", value);
+        }
+
+        private int? _lastProcessorReportVersion;
+        public int LastProcessorReportVersion
+        {
+            get => _lastProcessorReportVersion ??= GetValueOrDefault("LastProcessorReportVersion", 0);
+            set => AddOrUpdateValue(ref _lastProcessorReportVersion, "LastProcessorReportVersion", value);
         }
 
         private bool? _enableWebViewDevTools;

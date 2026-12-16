@@ -49,6 +49,8 @@
              is a second border over the first, so checking it never changes the layout. -->
         <Style x:Key="LandingTipsOptionStyle"
                TargetType="RadioButton">
+            <Setter Property="IsTabStop"
+                    Value="False" />
             <Setter Property="Foreground"
                     Value="{ThemeResource ApplicationForegroundThemeBrush}" />
             <Setter Property="HorizontalAlignment"
@@ -146,6 +148,8 @@
         <Style x:Key="LandingTipsNavigationStyle"
                TargetType="Button"
                BasedOn="{StaticResource MessageServiceButtonStyle}">
+            <Setter Property="IsTabStop"
+                    Value="False" />
             <Setter Property="Height"
                     Value="32" />
             <Setter Property="Padding"
@@ -189,7 +193,6 @@
                         </Grid.ColumnDefinitions>
                         <RadioButton x:Name="ThemeSystem"
                                      Click="ThemeSystem_Click"
-                                     GroupName="LandingTipsTheme"
                                      AutomationProperties.Name="{CustomResource LandingTipsSystem}"
                                      Style="{StaticResource LandingTipsOptionStyle}">
                             <StackPanel Orientation="Horizontal">
@@ -201,7 +204,6 @@
                         </RadioButton>
                         <RadioButton x:Name="ThemeDark"
                                      Click="ThemeDark_Click"
-                                     GroupName="LandingTipsTheme"
                                      AutomationProperties.Name="{CustomResource ThemeDark}"
                                      Style="{StaticResource LandingTipsOptionStyle}"
                                      Grid.Column="1">
@@ -214,7 +216,6 @@
                         </RadioButton>
                         <RadioButton x:Name="ThemeLight"
                                      Click="ThemeLight_Click"
-                                     GroupName="LandingTipsTheme"
                                      AutomationProperties.Name="{CustomResource LandingTipsLight}"
                                      Style="{StaticResource LandingTipsOptionStyle}"
                                      Grid.Column="2">
@@ -233,7 +234,9 @@
                         <TextBlock Text="{CustomResource ColorTheme}"
                                    Margin="0,0,0,10"
                                    Style="{StaticResource LandingTipsTitleStyle}" />
+                        <!-- As tall as a ChatThemeCell, so the card does not move when they load. -->
                         <ListView x:Name="Themes"
+                                  MinHeight="104"
                                   AutomationProperties.Name="{CustomResource ColorTheme}"
                                   SelectionMode="Single"
                                   SingleSelectionFollowsFocus="False"
@@ -252,6 +255,8 @@
                             </ListView.ItemTemplate>
                             <ListView.ItemContainerStyle>
                                 <Style TargetType="controls:MultipleListViewItem">
+                                    <Setter Property="IsTabStop"
+                                            Value="False" />
                                     <Setter Property="Padding"
                                             Value="0" />
                                     <Setter Property="CornerRadius"
@@ -308,7 +313,6 @@
                         </Grid.ColumnDefinitions>
                         <RadioButton x:Name="SuggestNone"
                                      Click="SuggestNone_Click"
-                                     GroupName="LandingTipsSuggest"
                                      AutomationProperties.Name="{CustomResource SuggestStickersNone}"
                                      Style="{StaticResource LandingTipsOptionStyle}">
                             <StackPanel Orientation="Horizontal">
@@ -320,7 +324,6 @@
                         </RadioButton>
                         <RadioButton x:Name="SuggestInstalled"
                                      Click="SuggestInstalled_Click"
-                                     GroupName="LandingTipsSuggest"
                                      AutomationProperties.Name="{CustomResource SuggestStickersInstalled}"
                                      Style="{StaticResource LandingTipsOptionStyle}"
                                      Grid.Column="1">
@@ -333,7 +336,6 @@
                         </RadioButton>
                         <RadioButton x:Name="SuggestAll"
                                      Click="SuggestAll_Click"
-                                     GroupName="LandingTipsSuggest"
                                      AutomationProperties.Name="{CustomResource SuggestStickersAll}"
                                      Style="{StaticResource LandingTipsOptionStyle}"
                                      Grid.Column="2">
@@ -352,58 +354,71 @@
                         <TextBlock Text="{CustomResource FeaturedStickers}"
                                    Margin="0,0,0,10"
                                    Style="{StaticResource LandingTipsTitleStyle}" />
-                        <ListView x:Name="StickerSets"
-                                  AutomationProperties.Name="{CustomResource FeaturedStickers}"
-                                  SelectionMode="None"
-                                  IsItemClickEnabled="True"
-                                  ItemClick="StickerSets_ItemClick"
-                                  ContainerContentChanging="StickerSets_ContainerContentChanging"
-                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                  ScrollViewer.HorizontalScrollMode="Disabled"
-                                  ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                                  ScrollViewer.VerticalScrollMode="Disabled"
-                                  HorizontalAlignment="Center">
-                            <ListView.ItemTemplate>
-                                <DataTemplate>
-                                    <StackPanel Width="96"
-                                                Padding="0,4">
-                                        <controls:AnimatedImage Width="72"
-                                                                Height="72"
-                                                                FrameSize="72,72"
-                                                                DecodeFrameType="Logical"
-                                                                IsViewportAware="True"
-                                                                AutoPlay="True" />
-                                        <TextBlock Margin="4,6,4,0"
-                                                   TextAlignment="Center"
-                                                   TextWrapping="Wrap"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   MaxLines="2"
-                                                   FontWeight="SemiBold"
-                                                   FontFamily="{ThemeResource EmojiThemeFontFamily}"
-                                                   Style="{StaticResource CaptionTextBlockStyle}" />
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ListView.ItemTemplate>
-                            <ListView.ItemContainerStyle>
-                                <Style TargetType="ListViewItem"
-                                       BasedOn="{StaticResource DefaultListViewItemStyle}">
-                                    <Setter Property="MinWidth"
-                                            Value="0" />
-                                    <Setter Property="Padding"
-                                            Value="0" />
-                                    <Setter Property="CornerRadius"
-                                            Value="4" />
-                                </Style>
-                            </ListView.ItemContainerStyle>
-                            <ListView.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <ItemsStackPanel Orientation="Horizontal" />
-                                </ItemsPanelTemplate>
-                            </ListView.ItemsPanel>
-                            <ListView.ItemContainerTransitions>
-                                <TransitionCollection />
-                            </ListView.ItemContainerTransitions>
-                        </ListView>
+                        <Grid>
+                            <!-- As tall as a set with a one line title, for the same reason. -->
+                            <ListView x:Name="StickerSets"
+                                      MinHeight="102"
+                                      AutomationProperties.Name="{CustomResource FeaturedStickers}"
+                                      SelectionMode="None"
+                                      IsItemClickEnabled="True"
+                                      ItemClick="StickerSets_ItemClick"
+                                      ContainerContentChanging="StickerSets_ContainerContentChanging"
+                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                      ScrollViewer.HorizontalScrollMode="Disabled"
+                                      ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                                      ScrollViewer.VerticalScrollMode="Disabled"
+                                      HorizontalAlignment="Center">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Width="96"
+                                                    Padding="0,4">
+                                            <controls:AnimatedImage Width="72"
+                                                                    Height="72"
+                                                                    FrameSize="72,72"
+                                                                    DecodeFrameType="Logical"
+                                                                    IsViewportAware="True"
+                                                                    AutoPlay="True" />
+                                            <TextBlock Margin="4,6,4,0"
+                                                       TextAlignment="Center"
+                                                       TextWrapping="Wrap"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       MaxLines="2"
+                                                       FontWeight="SemiBold"
+                                                       FontFamily="{ThemeResource EmojiThemeFontFamily}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                                <ListView.ItemContainerStyle>
+                                    <Style TargetType="ListViewItem"
+                                           BasedOn="{StaticResource DefaultListViewItemStyle}">
+                                        <Setter Property="IsTabStop"
+                                                Value="False" />
+                                        <Setter Property="MinWidth"
+                                                Value="0" />
+                                        <Setter Property="Padding"
+                                                Value="0" />
+                                        <Setter Property="CornerRadius"
+                                                Value="4" />
+                                    </Style>
+                                </ListView.ItemContainerStyle>
+                                <ListView.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <ItemsStackPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ListView.ItemsPanel>
+                                <ListView.ItemContainerTransitions>
+                                    <TransitionCollection />
+                                </ListView.ItemContainerTransitions>
+                            </ListView>
+
+                            <!-- The list is as wide as its sets, so an empty one has no width to
+                                 draw the skeleton over. -->
+                            <Border x:Name="StickerSetsSkeleton"
+                                    IsHitTestVisible="False"
+                                    Height="102"
+                                    VerticalAlignment="Top" />
+                        </Grid>
                     </StackPanel>
 
                     <TextBlock x:Name="StickersInfo"
@@ -427,6 +442,7 @@
                                Style="{StaticResource LandingTipsTitleStyle}" />
 
                     <controls:LandingTipsOptions x:Name="ChatsFilters"
+                                                 Visibility="Collapsed"
                                                  ColumnSpacing="8"
                                                  AutomationProperties.Name="{CustomResource FilterChats}"
                                                  Margin="0,16,0,0"
@@ -438,7 +454,6 @@
                         </Grid.ColumnDefinitions>
                         <RadioButton x:Name="ChatsPopular"
                                      Click="ChatsPopular_Click"
-                                     GroupName="LandingTipsChats"
                                      AutomationProperties.Name="{CustomResource LandingTipsPopular}"
                                      Style="{StaticResource LandingTipsOptionStyle}">
                             <StackPanel Orientation="Horizontal">
@@ -450,7 +465,6 @@
                         </RadioButton>
                         <RadioButton x:Name="ChatsSearched"
                                      Click="ChatsSearched_Click"
-                                     GroupName="LandingTipsChats"
                                      AutomationProperties.Name="{CustomResource LandingTipsSearched}"
                                      Style="{StaticResource LandingTipsOptionStyle}"
                                      Grid.Column="1">
@@ -463,7 +477,6 @@
                         </RadioButton>
                         <RadioButton x:Name="ChatsClosed"
                                      Click="ChatsClosed_Click"
-                                     GroupName="LandingTipsChats"
                                      AutomationProperties.Name="{CustomResource LandingTipsClosed}"
                                      Style="{StaticResource LandingTipsOptionStyle}"
                                      Grid.Column="2">
@@ -505,6 +518,8 @@
                         <GridView.ItemContainerStyle>
                             <Style TargetType="GridViewItem"
                                    BasedOn="{StaticResource DefaultGridViewItemStyle}">
+                                <Setter Property="IsTabStop"
+                                        Value="False" />
                                 <Setter Property="Margin"
                                         Value="0" />
                                 <Setter Property="Padding"

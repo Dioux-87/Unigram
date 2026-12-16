@@ -3010,6 +3010,11 @@ namespace Telegram.Views
             ArchivedChats.UpdateChatList(ViewModel.ClientService, new ChatListArchive());
         }
 
+        // Held for the life of the page. It is cleared below while the moves it animates still wait for
+        // the next frame, and XAML does not keep it alive for them: once collected, that frame fails
+        // with E_FAIL and the window never draws again.
+        private readonly RepositionThemeTransition _foldersLayoutTransition = new();
+
         public void UpdateChatFoldersLayout()
         {
             void handler(object sender, object e)
@@ -3019,7 +3024,7 @@ namespace Telegram.Views
             }
 
             ChatsList.ItemContainerTransitions.Clear();
-            ChatsList.ItemContainerTransitions.Add(new RepositionThemeTransition());
+            ChatsList.ItemContainerTransitions.Add(_foldersLayoutTransition);
 
             ChatsList.LayoutUpdated += handler;
             ChatsList.UpdateVisibleChats();
@@ -3978,11 +3983,30 @@ namespace Telegram.Views
                 }
             }
 
+            MoveFocus(focused, container);
+        }
+
+        // Clearing the topics removes the focused one from the tree, and XAML's recovery lands on the first chat.
+        private void FocusClosedTopicList()
+        {
+            if (FocusManagerEx.TryGetFocusedElement(XamlRoot) is not DependencyObject focused || focused.GetParentOrSelf<ForumView>() != TopicListPresenter)
+            {
+                return;
+            }
+
+            if (ChatsList.TryGetContainer(ViewModel.Topics.ChatId, out SelectorItem container))
+            {
+                MoveFocus(focused, container);
+            }
+        }
+
+        private static void MoveFocus(DependencyObject focused, Control target)
+        {
             var state = focused is Control control && control.FocusState != FocusState.Unfocused
                 ? control.FocusState
                 : FocusState.Programmatic;
 
-            container.Focus(state);
+            target.Focus(state);
         }
 
         private static bool IsInLeavingPage(DependencyObject element)
@@ -4457,6 +4481,7 @@ namespace Telegram.Views
             }
             else
             {
+                FocusClosedTopicList();
                 ViewModel.Topics.SetChat(null);
             }
 
@@ -4503,12 +4528,18 @@ namespace Telegram.Views
             batch.Completed += (s, args) =>
             {
                 redirect.Size = Vector2.Zero;
-                ElementCompositionPreview.SetElementChildVisual(ChatsList, null);
 
                 if (_topicListCollapsed)
                 {
+                    ChatsList.RestoreChildVisual();
+
                     chats.Clip = null;
                     TopicListPresenter.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    // Folders can't be swiped while only the compact strip of the list shows.
+                    ElementCompositionPreview.SetElementChildVisual(ChatsList, null);
                 }
             };
 

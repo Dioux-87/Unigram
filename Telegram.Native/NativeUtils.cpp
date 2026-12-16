@@ -18,6 +18,7 @@
 #endif
 
 #include <atomic>
+#include <intrin.h>
 #include <roerrorapi.h>
 #include <detours.h>
 #include <dxgi1_4.h>
@@ -55,6 +56,7 @@ namespace winrt::Telegram::Native::implementation
         Callback = callback;
 
         InstallFailFastHooks();
+        InstallXamlFailureHook();
 
         // WatchDog.Initialize runs from the App constructor, before LifetimeService brings TDLib
         // up, and tdjson.dll is only loaded by the first P/Invoke into it - so GetModuleHandle
@@ -358,6 +360,156 @@ namespace winrt::Telegram::Native::implementation
         ReportFailFast(GetFailFastException(result, count, stowed));
 
         s_RoFailFastWithErrorContextInternal2(result, count, stowed);
+    }
+
+#ifdef WINUI3
+    static constexpr wchar_t c_xamlModule[] = L"Microsoft.ui.xaml.dll";
+#else
+    static constexpr wchar_t c_xamlModule[] = L"Windows.UI.Xaml.dll";
+#endif
+
+    using PFN_RtlCaptureStackBackTrace = USHORT(NTAPI*)(ULONG, ULONG, PVOID*, PULONG);
+
+    struct XamlFailure
+    {
+        ULONGLONG time;
+        DWORD threadId;
+        USHORT frameCount;
+        void* frames[128];
+    };
+
+    static PFN_RtlCaptureStackBackTrace s_RtlCaptureStackBackTrace = nullptr;
+
+    static SRWLOCK s_xamlFailuresLock = SRWLOCK_INIT;
+    static XamlFailure s_xamlFailures[8];
+    static uint32_t s_xamlFailuresCount = 0;
+
+    /// <summary>
+    /// XAML captures the stack of every call of its own that fails, and only hands it out when it
+    /// fails fast. An error the app marks as handled is reported with nothing but its HRESULT, so
+    /// this keeps a copy of the last few.
+    /// </summary>
+    static USHORT NTAPI RtlCaptureStackBackTraceHook(ULONG framesToSkip, ULONG framesToCapture, PVOID* backTrace, PULONG backTraceHash)
+    {
+        // One more, because XAML counts the frames to skip from its own.
+        const USHORT count = s_RtlCaptureStackBackTrace(framesToSkip + 1, framesToCapture, backTrace, backTraceHash);
+
+        // XAML also captures a few frames in every caller the error goes through, to find its
+        // place in the stack it already has.
+        if (framesToCapture < ARRAYSIZE(XamlFailure::frames))
+        {
+            return count;
+        }
+
+        AcquireSRWLockExclusive(&s_xamlFailuresLock);
+
+        auto& failure = s_xamlFailures[s_xamlFailuresCount++ % ARRAYSIZE(s_xamlFailures)];
+        failure.time = GetTickCount64();
+        failure.threadId = ::GetCurrentThreadId();
+        failure.frameCount = std::min<USHORT>(count, ARRAYSIZE(failure.frames));
+        memcpy(failure.frames, backTrace, failure.frameCount * sizeof(void*));
+
+        ReleaseSRWLockExclusive(&s_xamlFailuresLock);
+
+        return count;
+    }
+
+    // Not VirtualProtect on UWP: there the SDK makes it an inline wrapper, and calling it leaves a
+    // public VirtualProtect in this object. The linker then gives that one to Detours instead of
+    // kernel32's, and it refuses executable memory, so every hook in the app fails.
+    static BOOL ProtectImport(PVOID* import, DWORD protection, DWORD* previous)
+    {
+#ifdef WINUI3
+        return VirtualProtect(import, sizeof(void*), protection, previous);
+#else
+        return VirtualProtectFromApp(import, sizeof(void*), protection, previous);
+#endif
+    }
+
+    static BOOL CALLBACK ReplaceCaptureStackBackTrace(PVOID, DWORD, LPCSTR function, PVOID* import)
+    {
+        if (function != nullptr && import != nullptr && strcmp(function, "RtlCaptureStackBackTrace") == 0)
+        {
+            DWORD protection;
+            if (ProtectImport(import, PAGE_READWRITE, &protection))
+            {
+                s_RtlCaptureStackBackTrace = reinterpret_cast<PFN_RtlCaptureStackBackTrace>(*import);
+                InterlockedExchangePointer(import, reinterpret_cast<PVOID>(RtlCaptureStackBackTraceHook));
+
+                ProtectImport(import, protection, &protection);
+            }
+        }
+
+        return TRUE;
+    }
+
+    void NativeUtils::InstallXamlFailureHook()
+    {
+        if (s_RtlCaptureStackBackTrace != nullptr)
+        {
+            return;
+        }
+
+        // Only XAML's import: the function itself is what the heap and the runtime walk stacks with.
+        if (auto xaml = GetModuleHandle(c_xamlModule))
+        {
+            DetourEnumerateImportsEx(xaml, nullptr, nullptr, ReplaceCaptureStackBackTrace);
+        }
+    }
+
+    winrt::Telegram::Native::FatalError NativeUtils::GetXamlFailures()
+    {
+        // XAML also captures failures it goes on to recover from, so an older one is not what is
+        // being reported.
+        constexpr ULONGLONG maxAge = 5000;
+        constexpr uint32_t maxCount = 3;
+
+        XamlFailure failures[maxCount];
+        uint32_t count = 0;
+
+        const auto now = GetTickCount64();
+        const auto threadId = ::GetCurrentThreadId();
+
+        AcquireSRWLockShared(&s_xamlFailuresLock);
+
+        const auto stored = std::min<uint32_t>(s_xamlFailuresCount, ARRAYSIZE(s_xamlFailures));
+        for (uint32_t i = 1; i <= stored && count < maxCount; i++)
+        {
+            auto& failure = s_xamlFailures[(s_xamlFailuresCount - i) % ARRAYSIZE(s_xamlFailures)];
+            if (failure.threadId == threadId && now - failure.time <= maxAge)
+            {
+                failures[count++] = failure;
+            }
+        }
+
+        ReleaseSRWLockShared(&s_xamlFailuresLock);
+
+        winrt::Telegram::Native::FatalError next{ nullptr };
+
+        for (uint32_t i = count; i-- > 0;)
+        {
+            auto frames = winrt::single_threaded_vector<FatalErrorFrame>();
+
+            for (USHORT j = 0; j < failures[i].frameCount; j++)
+            {
+                void* moduleBase = nullptr;
+                RtlPcToFileHeader(failures[i].frames[j], &moduleBase);
+
+                if (moduleBase != nullptr)
+                {
+                    frames.Append({ (intptr_t)failures[i].frames[j], (intptr_t)moduleBase });
+                }
+            }
+
+            auto detail = wstrprintf(L"Captured %u ms before the report", (uint32_t)(now - failures[i].time));
+            auto error = winrt::Telegram::Native::FatalError(L"XamlFailure", L"", hstring(detail), frames);
+            error.ThreadId(threadId);
+            error.InnerException(next);
+
+            next = error;
+        }
+
+        return next;
     }
 
     static std::wstring FormatAddress(void* address)
@@ -1520,6 +1672,66 @@ namespace winrt::Telegram::Native::implementation
         }
 
         return result != E_NOTIMPL;
+    }
+
+    hstring NativeUtils::GetMissingInstructionSets(hstring& processor)
+    {
+#if defined(_M_X64) || defined(_M_IX86)
+        // Not IsProcessorFeaturePresent, which has no constant for POPCNT.
+        int info[4];
+        __cpuid(info, 1);
+
+        const auto ecx = static_cast<uint32_t>(info[2]);
+        const auto edx = static_cast<uint32_t>(info[3]);
+
+        const struct
+        {
+            bool present;
+            std::wstring_view name;
+        } required[] =
+        {
+            { (edx & (1u << 25)) != 0, L"SSE" },
+            { (edx & (1u << 26)) != 0, L"SSE2" },
+            { (ecx & (1u << 0)) != 0, L"SSE3" },
+            { (ecx & (1u << 9)) != 0, L"SSSE3" },
+            { (ecx & (1u << 19)) != 0, L"SSE4.1" },
+            { (ecx & (1u << 20)) != 0, L"SSE4.2" },
+            { (ecx & (1u << 23)) != 0, L"POPCNT" },
+        };
+
+        std::wstring missing;
+        for (const auto& set : required)
+        {
+            if (!set.present)
+            {
+                if (!missing.empty())
+                {
+                    missing += L", ";
+                }
+
+                missing += set.name;
+            }
+        }
+
+        __cpuid(info, 0x80000000);
+
+        if (static_cast<uint32_t>(info[0]) >= 0x80000004)
+        {
+            char brand[49] = {};
+            for (int i = 0; i < 3; i++)
+            {
+                __cpuid(info, 0x80000002 + i);
+                memcpy(brand + i * sizeof(info), info, sizeof(info));
+            }
+
+            processor = winrt::to_hstring(brand);
+        }
+
+        return hstring(missing);
+#else
+        // On ARM64 it only needs AdvSimd, which Windows needs too.
+        return {};
+#endif
     }
 
     // The override holds for the calling thread. That is one view on UWP and every window on WinUI.
